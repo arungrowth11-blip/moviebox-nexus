@@ -33,6 +33,26 @@ class PlaybackDiagnosticStoreTest {
     }
 
     @Test
+    fun diagnosticTextRedactsProviderAccountKeysAndSignatures() {
+        val raw = "username=private-user user=private-id pass=private-pass " +
+            "password=private-password sig=private-signature hmac=private-hmac " +
+            "sessionid=private-session subscription=private-subscription"
+
+        val safe = PlaybackDiagnosticRedactor.sanitize(raw)
+
+        listOf(
+            "private-user",
+            "private-id",
+            "private-pass",
+            "private-password",
+            "private-signature",
+            "private-hmac",
+            "private-session",
+            "private-subscription"
+        ).forEach { secret -> assertFalse(safe.contains(secret)) }
+        assertTrue(safe.contains("<redacted>"))
+    }
+    @Test
     fun processFailureReportRedactsPrivateMediaAndNetworkDetails() {
         val report = PlaybackDiagnosticStore.processFailureReport(
             category = "previous_native_crash",
