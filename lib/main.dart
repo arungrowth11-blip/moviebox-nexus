@@ -19,6 +19,7 @@ import 'player_screen.dart';
 import 'src/platform/tv_tab_back_stack.dart';
 import 'src/catalog/india_catalog_policy.dart';
 import 'src/iptv/playlist_security.dart';
+import 'src/diagnostics/player_log_sanitizer.dart';
 
 const FlutterSecureStorage _liveTvCredentialStorage = FlutterSecureStorage();
 
@@ -1780,7 +1781,7 @@ class CatalogEngine {
         } catch (error) {
           // Do not print provider URLs or authentication errors; playlist URLs
           // may contain account credentials or subscription tokens.
-          debugPrint('MovieBox custom playlist ${source.name} failed.');
+          safeMovieBoxDebugPrint('MovieBox custom playlist ${source.name} failed.');
           return <Map<String, String>>[];
         }
       }),
@@ -2247,7 +2248,7 @@ class EmbeddedTorrentService {
     _initialized = false;
     unawaited(
       _channel.invokeMethod<void>('stopPlayback').catchError((Object error) {
-        debugPrint('MovieBox torrent stop failed: $error');
+        safeMovieBoxDebugPrint('MovieBox torrent stop failed: $error');
       }),
     );
   }
@@ -2259,7 +2260,7 @@ Future<void> main() async {
   // This lightweight call does not start libtorrent or delay the first frame.
   unawaited(
     EmbeddedTorrentService.instance.cleanupCache().catchError((Object error) {
-      debugPrint('MovieBox startup torrent cache cleanup skipped: $error');
+      safeMovieBoxDebugPrint('MovieBox startup torrent cache cleanup skipped: $error');
     }),
   );
   unawaited(
@@ -2267,7 +2268,7 @@ Future<void> main() async {
         .pruneDiagnosticReports()
         .then<void>((_) {})
         .catchError((Object error) {
-          debugPrint(
+          safeMovieBoxDebugPrint(
             'MovieBox startup diagnostic retention cleanup skipped: $error',
           );
         }),
@@ -2759,7 +2760,7 @@ class _RootShellState extends State<RootShell> {
         final file = File(source.localPath);
         if (await file.exists()) await file.delete();
       } catch (error) {
-        debugPrint('Could not remove imported playlist file: $error');
+        safeMovieBoxDebugPrint('Could not remove imported playlist file: $error');
       }
     }
   }
@@ -2899,11 +2900,11 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
         }
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox display did not confirm landscape; opening player in the stable current orientation.',
       );
     } catch (error) {
-      debugPrint('MovieBox player display preparation warning: $error');
+      safeMovieBoxDebugPrint('MovieBox player display preparation warning: $error');
     }
   }
 
@@ -2976,7 +2977,7 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
         SystemUiMode.edgeToEdge,
       ).timeout(const Duration(seconds: 5));
     } catch (error) {
-      debugPrint('MovieBox catalog display restore warning: $error');
+      safeMovieBoxDebugPrint('MovieBox catalog display restore warning: $error');
     }
   }
 
@@ -4270,7 +4271,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     } catch (error, stackTrace) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox Smart Play failed for ${m.id}: $error\\n$stackTrace',
       );
       if (!mounted) return;
@@ -5905,7 +5906,7 @@ class _DetailsSheetState extends State<DetailsSheet> {
         _loadingStreams = false;
       });
     } catch (error, stackTrace) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox stream resolution failed for ${id}: $error\\n$stackTrace',
       );
       if (!mounted) return;
