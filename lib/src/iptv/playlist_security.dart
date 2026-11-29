@@ -21,3 +21,14 @@ bool playlistUriContainsCredentials(Uri uri) {
 /// Credential-bearing provider playlists must never send secrets over HTTP.
 bool playlistUriTransportIsSecure(Uri uri) =>
     !playlistUriContainsCredentials(uri) || uri.scheme.toLowerCase() == 'https';
+
+/// Detects credential-bearing HTTP(S) stream entries inside an M3U document.
+bool playlistTextContainsCredentials(String contents) {
+  for (final raw in contents.replaceFirst('\uFEFF', '').split(RegExp(r'\r?\n'))) {
+    final line = raw.trim();
+    if (line.isEmpty || line.startsWith('#')) continue;
+    final uri = Uri.tryParse(line);
+    if (uri != null && playlistUriContainsCredentials(uri)) return true;
+  }
+  return false;
+}

@@ -63,6 +63,24 @@ void main() {
       );
     });
 
+    test('detects credentials inside an imported M3U document', () {
+      const playlist = '''
+#EXTM3U
+#EXTINF:-1,Premium Channel
+https://provider.example/live/user/pass/100.ts
+''';
+      expect(playlistTextContainsCredentials(playlist), isTrue);
+    });
+
+    test('does not flag public M3U entries', () {
+      const playlist = '''
+#EXTM3U
+#EXTINF:-1,Public Channel
+http://public-broadcaster.example/live.m3u8
+''';
+      expect(playlistTextContainsCredentials(playlist), isFalse);
+    });
+
     test('allows a public HTTP stream without credentials', () {
       expect(
         playlistUriTransportIsSecure(

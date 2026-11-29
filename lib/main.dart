@@ -1711,6 +1711,11 @@ class CatalogEngine {
               return <Map<String, String>>[];
             }
             body = await file.readAsString();
+            if (playlistTextContainsCredentials(body)) {
+              // Imported files are app-private but not Keystore-encrypted.
+              // Credential-bearing provider playlists must use the secure URL flow.
+              return <Map<String, String>>[];
+            }
           } else {
             return <Map<String, String>>[];
           }
@@ -2530,6 +2535,11 @@ class _RootShellState extends State<RootShell> {
     if (contents.isEmpty || contents.length > 15 * 1024 * 1024) {
       throw const FormatException(
         'Playlist empty hai ya 15 MB limit se badi hai.',
+      );
+    }
+    if (playlistTextContainsCredentials(contents)) {
+      throw const FormatException(
+        'Credential-bearing paid playlists ko file se import nahi kar sakte. Provider ki HTTPS M3U URL add karein; woh secure storage mein rahegi.',
       );
     }
     final parsedChannels = parsePlaylistDocument(contents);
@@ -4328,7 +4338,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               ),
               const SizedBox(height: 10),
               const Text(
-                'Supported: M3U/M3U8 links, imported .m3u/.m3u8 files, and .txt files with one HTTP(S) stream URL per line. Xtream providers can use their generated M3U link.',
+                'Supported: public M3U/M3U8 links and imported files. For a paid provider, use its HTTPS-generated M3U link (including compatible Xtream links); the link is stored securely on this device.',
                 style: TextStyle(color: _muted, fontSize: 12),
               ),
             ],
