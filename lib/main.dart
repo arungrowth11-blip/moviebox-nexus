@@ -591,8 +591,8 @@ String? declaredPublicDomainRights(Map<String, dynamic> item) {
   for (final candidate in candidates) {
     if (candidate is! String) continue;
     final value = candidate.trim().toLowerCase();
-    if (RegExp(r'\bcc0(?:\s*1\.0)?\b').hasMatch(value) ||
-        value == 'public domain' ||
+    final declaresCc0 = RegExp(r'\bcc0(?:\s*1\.0)?\b').hasMatch(value);
+    if (declaresCc0 || value == 'public domain' ||
         value == 'public-domain' ||
         value == 'public domain mark' ||
         value == 'pdm') {

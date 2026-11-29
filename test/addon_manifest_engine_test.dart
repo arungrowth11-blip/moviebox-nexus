@@ -210,7 +210,9 @@ void main() {
     }
   });
 
-  test('does not expose addon stream URLs without explicit CC0/Public Domain metadata', () async {
+  test(
+    'does not expose addon stream URLs without explicit CC0/Public Domain metadata',
+    () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       if (request.uri.path == '/manifest.json') {
@@ -234,7 +236,11 @@ void main() {
           ],
         });
       } else {
-        await sendJson(request.response, {'error': 'unexpected'}, status: HttpStatus.notFound);
+        await sendJson(
+          request.response,
+          {'error': 'unexpected'},
+          status: HttpStatus.notFound,
+        );
       }
     });
     final engine = app.CatalogEngine();
@@ -252,7 +258,8 @@ void main() {
       engine.close();
       await server.close(force: true);
     }
-  });
+    },
+  );
 
   test(
     'fast addon emits partial results before the slow manifest completes',
