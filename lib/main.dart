@@ -1563,6 +1563,9 @@ class CatalogEngine {
           lower.startsWith('{"error')) {
         return false;
       }
+      // Keep encrypted/DRM-declared HLS and DASH entries visible for research,
+      // but never treat them as a clear stream or try to bypass their licence.
+      if (mediaManifestDeclaresProtection(text)) return false;
 
       final isHls =
           lower.startsWith('#extm3u') || contentType.contains('mpegurl');
@@ -4200,6 +4203,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   final LiveTvHealthRegistry _health = LiveTvHealthRegistry();
   late final Future<void> _healthReady;
   String? _checkingChannelUrl;
+  final Map<String, String> _channelStatusByUrl = <String, String>{};
+  static const String _liveTvResearchNoticeKey =
+      'moviebox_live_tv_research_notice_ack_v1';
   Timer? _autoRefreshTimer;
   Timer? _healthRevalidationTimer;
   bool _revalidatingHealth = false;
@@ -4222,6 +4228,56 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     _healthRevalidationTimer = Timer.periodic(const Duration(minutes: 5), (_) {
       unawaited(_revalidateExpiredFeeds());
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_showLiveTvResearchNoticeOnce());
+    });
+  }
+
+  Future<void> _showLiveTvResearchNoticeOnce() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (preferences.getBool(_liveTvResearchNoticeKey) == true || !mounted) {
+        return;
+      }
+      final acknowledged = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: _panel,
+          title: const Text('Public stream source notice'),
+          content: const SingleChildScrollView(
+            child: Text(
+              'Live TV entries may come from independent public directories or user-added playlists. A public URL is not proof of broadcast rights or permission to access it. Sources can be offline, region-limited, encrypted, or require an account. A successful link check confirms technical reachability only; it does not verify rights or guarantee playback. Continue only with streams you are authorised to access. MovieBox will not bypass DRM, logins, subscriptions, or region controls.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Back'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('I understand · Continue'),
+            ),
+          ],
+        ),
+      );
+      if (acknowledged == true) {
+        await preferences.setBool(_liveTvResearchNoticeKey, true);
+      }
+    } catch (_) {
+      // A preference-store failure must not crash the Live TV screen.
+    }
+  }
+
+  String _statusForChannel(Map<String, String> channel) {
+    final url = (channel['url'] ?? '').trim();
+    final known = _channelStatusByUrl[url];
+    if (known != null) return known;
+    if (_health.isQuarantined(url)) {
+      return 'Unavailable at last check · tap to retry';
+    }
+    return 'Not checked · tap to test';
   }
 
   @override
@@ -4534,6 +4590,22 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     try {
       final probe = await widget.engine.probeLiveTvSources(candidates);
       final working = probe.working;
+      // Record a status per URL without retaining credential-bearing URLs in
+      // persistent health storage. A reachable source is not a rights verdict.
+      for (final failed in probe.failed) {
+        final failedUrl = (failed['url'] ?? '').trim();
+        if (failedUrl.isNotEmpty) {
+          _channelStatusByUrl[failedUrl] =
+              'Unavailable / blocked / encrypted / sign-in required';
+        }
+      }
+      if (working != null) {
+        final workingUrl = (working['url'] ?? '').trim();
+        if (workingUrl.isNotEmpty) {
+          _channelStatusByUrl[workingUrl] =
+              'Playable check passed · rights not verified';
+        }
+      }
       // User playlists may contain credential-bearing stream URLs. Never copy
       // those URLs into the persistent health registry.
       await _health.quarantine(
@@ -4548,9 +4620,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'Is channel ke public feeds offline/blocked mile. Dead entries 20 minutes ke liye hide ki gayi hain; app unhe background me dobara check karegi.',
+              'No clear, reachable feed passed the check. It may be offline, blocked, encrypted, or login/subscription protected. The entry stays visible for research; playback was not started.',
             ),
-            duration: Duration(seconds: 6),
+            duration: Duration(seconds: 7),
           ),
         );
         return;
@@ -4589,9 +4661,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final healthyCandidates = _channels.where((channel) {
-      return !_health.isQuarantined(channel['url'] ?? '');
-    }).toList();
+    // Keep all discovered entries visible; failed feeds show their status and
+    // can be manually rechecked instead of disappearing from the catalogue.
+    final candidateFeeds = List<Map<String, String>>.from(_channels);
     final countryOptions = <String, String>{};
     final categoryOptions = <String, String>{};
     for (final c in _channels) {
@@ -4618,7 +4690,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final sortedCategoryOptions = categoryOptions.entries.toList()
       ..sort((a, b) => a.value.compareTo(b.value));
     final filtered = filterLiveTvChannels(
-      healthyCandidates,
+      candidateFeeds,
       countryCode: _selectedCountry,
       categoryId: _selectedCategory,
       query: _query,
@@ -4788,7 +4860,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                '${filtered.length} of ${healthyCandidates.length} candidate feeds • India + South Asia + Asia + language/category playlists • refresh every 6h; dead feeds rechecked every 5m',
+                '${filtered.length} of ${candidateFeeds.length} discovered feeds • source status shown per channel • refresh every 6h; failed feeds rechecked every 5m',
                 style: const TextStyle(color: _muted, fontSize: 12),
               ),
             ),
@@ -4834,6 +4906,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                     itemBuilder: (_, i) {
                       final c = filtered[i];
                       final logo = c['logo'] ?? '';
+                      final status = _statusForChannel(c);
+                      final isPlayable = status.startsWith('Playable');
+                      final isUnavailable = status.startsWith('Unavailable');
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: _Card(
@@ -4855,24 +4930,42 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-                            subtitle: Text(
-                              [
-                                (c['categoryNames'] ?? '').isNotEmpty
-                                    ? c['categoryNames']!
-                                    : (c['group'] ?? 'Other'),
-                                if ((c['countryName'] ?? '').isNotEmpty)
-                                  (c['countryFlag'] ?? '') +
-                                      ' ' +
-                                      c['countryName']!,
-                                if ((c['language'] ?? '').isNotEmpty)
-                                  c['language']!,
-                              ].join(' • '),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: _cyan,
-                                fontSize: 11,
-                              ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  [
+                                    (c['categoryNames'] ?? '').isNotEmpty
+                                        ? c['categoryNames']!
+                                        : (c['group'] ?? 'Other'),
+                                    if ((c['countryName'] ?? '').isNotEmpty)
+                                      (c['countryFlag'] ?? '') +
+                                          ' ' +
+                                          c['countryName']!,
+                                    if ((c['language'] ?? '').isNotEmpty)
+                                      c['language']!,
+                                  ].join(' • '),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: _cyan,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '${c['source'] ?? 'Source unknown'} · $status',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isPlayable
+                                        ? Colors.greenAccent
+                                        : (isUnavailable ? Colors.orangeAccent : _muted),
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ],
                             ),
                             trailing: _checkingChannelUrl == (c['url'] ?? '')
                                 ? const SizedBox(
@@ -4883,9 +4976,17 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                       color: _cyan,
                                     ),
                                   )
-                                : const Icon(
-                                    Icons.play_circle_fill,
-                                    color: Colors.greenAccent,
+                                : Icon(
+                                    isPlayable
+                                        ? Icons.play_circle_fill
+                                        : (isUnavailable
+                                            ? Icons.warning_amber_rounded
+                                            : Icons.play_circle_outline),
+                                    color: isPlayable
+                                        ? Colors.greenAccent
+                                        : (isUnavailable
+                                            ? Colors.orangeAccent
+                                            : _muted),
                                   ),
                             onTap: () => _playChannel(c),
                           ),
