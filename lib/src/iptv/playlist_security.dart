@@ -32,3 +32,23 @@ bool playlistTextContainsCredentials(String contents) {
   }
   return false;
 }
+
+
+/// Detects manifest-level encryption/DRM declarations. This is an inspection
+/// guard only: it never extracts keys, fetches licences, or attempts decryption.
+bool mediaManifestDeclaresProtection(String contents) {
+  final lower = contents.toLowerCase();
+  final hlsKey = RegExp(
+    r'^#ext-x-(?:session-)?key\\s*:[^\\r\\n]*\\bmethod\\s*=\\s*(?!none\\b)[a-z0-9-]+',
+    multiLine: true,
+  ).hasMatch(lower);
+  return hlsKey ||
+      lower.contains('skd://') ||
+      lower.contains('<contentprotection') ||
+      lower.contains('urn:mpeg:dash:mp4protection') ||
+      lower.contains('com.widevine.alpha') ||
+      lower.contains('com.microsoft.playready') ||
+      lower.contains('com.apple.streamingkeydelivery') ||
+      lower.contains('widevine') ||
+      lower.contains('playready');
+}
