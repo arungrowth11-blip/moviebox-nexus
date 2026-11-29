@@ -21,7 +21,10 @@ void main() {
         '192.0.2.10',
       );
       expect(result, isNot(contains('magnet:?')));
-      expect(result, isNot(contains('0123456789012345678901234567890123456789')));
+      expect(
+        result,
+        isNot(contains('0123456789012345678901234567890123456789')),
+      );
       expect(result, isNot(contains('private')));
       expect(result, isNot(contains('2001:db8')));
       expect(result, isNot(contains('/data/user')));

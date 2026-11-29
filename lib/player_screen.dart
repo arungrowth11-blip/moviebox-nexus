@@ -153,7 +153,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     final method = paused ? 'pausePlayback' : 'resumePlayback';
     unawaited(
       _torrentDiagnostics.invokeMethod<void>(method).catchError((Object error) {
-        safeMovieBoxDebugPrint('MovieBox torrent background state change failed: $error');
+        safeMovieBoxDebugPrint(
+          'MovieBox torrent background state change failed: $error',
+        );
       }),
     );
   }
@@ -167,7 +169,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       // Keep playback functional on platforms that do not register Android's
       // display channel (for example, a Flutter desktop test runner).
     } catch (error) {
-      safeMovieBoxDebugPrint('MovieBox player screen-awake update failed: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox player screen-awake update failed: $error',
+      );
     }
   }
 
@@ -209,7 +213,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           try {
             await controller.pause();
           } catch (error) {
-            safeMovieBoxDebugPrint('MovieBox Media3 background pause failed: $error');
+            safeMovieBoxDebugPrint(
+              'MovieBox Media3 background pause failed: $error',
+            );
           }
         }());
       }
@@ -463,11 +469,15 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
       } else {
         _torrentFailureDiagnosticCaptured = false;
-        safeMovieBoxDebugPrint('MovieBox playback diagnostic save returned no report.');
+        safeMovieBoxDebugPrint(
+          'MovieBox playback diagnostic save returned no report.',
+        );
       }
     } catch (error) {
       _torrentFailureDiagnosticCaptured = false;
-      safeMovieBoxDebugPrint('MovieBox could not save playback diagnostics: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox could not save playback diagnostics: $error',
+      );
     }
   }
 
@@ -483,7 +493,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           .invokeMapMethod<String, dynamic>('getStatus')
           .timeout(const Duration(seconds: 4));
     } catch (error) {
-      safeMovieBoxDebugPrint('MovieBox torrent failure diagnostics unavailable: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox torrent failure diagnostics unavailable: $error',
+      );
     }
 
     if (!mounted || _disposed) return;
@@ -663,7 +675,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     final generation = ++_media3Generation;
     final queued = _media3Transition
         .catchError((Object error) {
-          safeMovieBoxDebugPrint('MovieBox previous Media3 transition failed: $error');
+          safeMovieBoxDebugPrint(
+            'MovieBox previous Media3 transition failed: $error',
+          );
         })
         .then((_) => _startMedia3Serialized(generation));
     _media3Transition = queued;
@@ -675,7 +689,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await nativeController?.pause();
     } catch (error) {
-      safeMovieBoxDebugPrint('MovieBox Media3 pause before release failed: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox Media3 pause before release failed: $error',
+      );
     }
 
     // BetterPlayerController owns its VideoPlayerController. Its
@@ -914,7 +930,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           controller,
           reason: 'Media3 setup complete',
         ).catchError((Object error) {
-          safeMovieBoxDebugPrint('MovieBox Media3 initial native play failed: $error');
+          safeMovieBoxDebugPrint(
+            'MovieBox Media3 initial native play failed: $error',
+          );
         }),
       );
     }
@@ -1064,7 +1082,9 @@ class _PlayerScreenState extends State<PlayerScreen>
             controller,
             reason: 'startup clock retry',
           ).catchError((Object error) {
-            safeMovieBoxDebugPrint('MovieBox Media3 playback-start retry failed: $error');
+            safeMovieBoxDebugPrint(
+              'MovieBox Media3 playback-start retry failed: $error',
+            );
           }),
         );
       }
@@ -1104,7 +1124,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           nativeSnapshotAvailable = true;
         }
       } catch (error) {
-        safeMovieBoxDebugPrint('MovieBox first-byte diagnostics unavailable: $error');
+        safeMovieBoxDebugPrint(
+          'MovieBox first-byte diagnostics unavailable: $error',
+        );
       }
     }
     if (!mounted || _disposed || _usingVlc || !identical(_media3, controller)) {
@@ -1511,7 +1533,9 @@ class _PlayerScreenState extends State<PlayerScreen>
             timer.cancel();
             return;
           } catch (error) {
-            safeMovieBoxDebugPrint('MovieBox delayed Hindi audio selection failed: $error');
+            safeMovieBoxDebugPrint(
+              'MovieBox delayed Hindi audio selection failed: $error',
+            );
           }
         }
 
@@ -1858,12 +1882,22 @@ class _PlayerScreenState extends State<PlayerScreen>
               if (isPlaying) {
                 unawaited(controller.pause());
               } else {
-                unawaited(_playMedia3Native(controller, reason: 'TV media play/pause key'));
+                unawaited(
+                  _playMedia3Native(
+                    controller,
+                    reason: 'TV media play/pause key',
+                  ),
+                );
               }
               break;
             case TvRemotePlaybackCommand.play:
               if (!isPlaying) {
-                unawaited(_playMedia3Native(controller, reason: 'TV media play key'));
+                unawaited(
+                  _playMedia3Native(
+                    controller,
+                    reason: 'TV media play key',
+                  ),
+                );
               }
               break;
             case TvRemotePlaybackCommand.pause:
@@ -1872,7 +1906,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           }
         }
       }
-      _showRemotePlayerControls(autoHide: mediaCommand != TvRemotePlaybackCommand.pause);
+      _showRemotePlayerControls(
+        autoHide: mediaCommand != TvRemotePlaybackCommand.pause,
+      );
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.select ||
@@ -1933,7 +1969,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         reportId: reportId,
         reportJson: reportJson,
       );
-      safeMovieBoxDebugPrint('MovieBox previous private failure report uploaded.');
+      safeMovieBoxDebugPrint(
+        'MovieBox previous private failure report uploaded.',
+      );
     } catch (error) {
       safeMovieBoxDebugPrint(
         'MovieBox previous private failure report upload skipped: $error',
@@ -2371,7 +2409,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       try {
         await _disposeMedia3Safely(media3);
       } catch (error) {
-        safeMovieBoxDebugPrint('MovieBox Media3 disposal during exit failed: $error');
+        safeMovieBoxDebugPrint(
+          'MovieBox Media3 disposal during exit failed: $error',
+        );
         return;
       }
     }
@@ -2382,7 +2422,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       try {
         await _releaseVlcSafely(vlc);
       } catch (error) {
-        safeMovieBoxDebugPrint('MovieBox VLC disposal during exit failed: $error');
+        safeMovieBoxDebugPrint(
+          'MovieBox VLC disposal during exit failed: $error',
+        );
         return;
       }
     }
@@ -2414,7 +2456,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     } catch (error) {
       // VLC may report a stale initialized value while native setup is still
       // unwinding. Do not let that prevent the controller from being disposed.
-      safeMovieBoxDebugPrint('MovieBox VLC stop during cleanup was skipped: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox VLC stop during cleanup was skipped: $error',
+      );
     }
 
     try {

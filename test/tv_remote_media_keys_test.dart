@@ -20,10 +20,7 @@ void main() {
     });
 
     test('leaves OK and D-pad keys to the player focus handler', () {
-      expect(
-        tvRemotePlaybackCommandForKey(LogicalKeyboardKey.select),
-        isNull,
-      );
+      expect(tvRemotePlaybackCommandForKey(LogicalKeyboardKey.select), isNull);
       expect(
         tvRemotePlaybackCommandForKey(LogicalKeyboardKey.arrowLeft),
         isNull,
@@ -32,10 +29,7 @@ void main() {
         tvRemotePlaybackCommandForKey(LogicalKeyboardKey.arrowRight),
         isNull,
       );
-      expect(
-        tvRemotePlaybackCommandForKey(LogicalKeyboardKey.goBack),
-        isNull,
-      );
+      expect(tvRemotePlaybackCommandForKey(LogicalKeyboardKey.goBack), isNull);
     });
   });
 }

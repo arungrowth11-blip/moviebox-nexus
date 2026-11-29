@@ -405,10 +405,7 @@ void main() {
       await restored.load();
       expect(restored.isQuarantined(url), isFalse);
       expect(restored.dueForRecheck(limit: 6), isEmpty);
-      expect(
-        preferences.getString('moviebox_live_tv_health_v1'),
-        isNull,
-      );
+      expect(preferences.getString('moviebox_live_tv_health_v1'), isNull);
 
       await registry.markHealthy(url);
       expect(registry.isQuarantined(url), isFalse);

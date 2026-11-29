@@ -590,7 +590,8 @@ String? declaredPublicDomainRights(Map<String, dynamic> item) {
     if (candidate is! String) continue;
     final value = candidate.trim().toLowerCase();
     final declaresCc0 = RegExp(r'\bcc0(?:\s*1\.0)?\b').hasMatch(value);
-    if (declaresCc0 || value == 'public domain' ||
+    if (declaresCc0 ||
+        value == 'public domain' ||
         value == 'public-domain' ||
         value == 'public domain mark' ||
         value == 'pdm') {
@@ -901,8 +902,7 @@ class AddonManager {
         merged[addon.manifestUrl] = addon;
       }
     }
-    final rawDisabled =
-        prefs.getStringList('disabled_addons') ?? <String>[];
+    final rawDisabled = prefs.getStringList('disabled_addons') ?? <String>[];
     final disabled = rawDisabled.where((value) {
       final uri = Uri.tryParse(value);
       return uri != null && !playlistUriContainsCredentials(uri);
@@ -1781,7 +1781,9 @@ class CatalogEngine {
         } catch (error) {
           // Do not print provider URLs or authentication errors; playlist URLs
           // may contain account credentials or subscription tokens.
-          safeMovieBoxDebugPrint('MovieBox custom playlist ${source.name} failed.');
+          safeMovieBoxDebugPrint(
+            'MovieBox custom playlist ${source.name} failed.',
+          );
           return <Map<String, String>>[];
         }
       }),
@@ -2260,7 +2262,9 @@ Future<void> main() async {
   // This lightweight call does not start libtorrent or delay the first frame.
   unawaited(
     EmbeddedTorrentService.instance.cleanupCache().catchError((Object error) {
-      safeMovieBoxDebugPrint('MovieBox startup torrent cache cleanup skipped: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox startup torrent cache cleanup skipped: $error',
+      );
     }),
   );
   unawaited(
@@ -2398,9 +2402,11 @@ class _RootShellState extends State<RootShell> {
         }
         if (source.localPath.isNotEmpty) {
           final support = await getApplicationSupportDirectory();
-          final allowedRoot = Directory(
-            support.path + Platform.pathSeparator + 'user_playlists',
-          ).absolute.path + Platform.pathSeparator;
+          final allowedRoot =
+              Directory(
+                support.path + Platform.pathSeparator + 'user_playlists',
+              ).absolute.path +
+              Platform.pathSeparator;
           final importedFile = File(source.localPath).absolute;
           if (!importedFile.path.startsWith(allowedRoot) ||
               !await importedFile.exists()) {
@@ -2760,7 +2766,9 @@ class _RootShellState extends State<RootShell> {
         final file = File(source.localPath);
         if (await file.exists()) await file.delete();
       } catch (error) {
-        safeMovieBoxDebugPrint('Could not remove imported playlist file: $error');
+        safeMovieBoxDebugPrint(
+          'Could not remove imported playlist file: $error',
+        );
       }
     }
   }
@@ -2904,7 +2912,9 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
         'MovieBox display did not confirm landscape; opening player in the stable current orientation.',
       );
     } catch (error) {
-      safeMovieBoxDebugPrint('MovieBox player display preparation warning: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox player display preparation warning: $error',
+      );
     }
   }
 
@@ -2977,7 +2987,9 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
         SystemUiMode.edgeToEdge,
       ).timeout(const Duration(seconds: 5));
     } catch (error) {
-      safeMovieBoxDebugPrint('MovieBox catalog display restore warning: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox catalog display restore warning: $error',
+      );
     }
   }
 
@@ -5121,8 +5133,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                     color: isPlayable
                                         ? Colors.greenAccent
                                         : (isUnavailable
-                                            ? Colors.orangeAccent
-                                            : _muted),
+                                              ? Colors.orangeAccent
+                                              : _muted),
                                   ),
                             onTap: () => _playChannel(c),
                           ),

@@ -6,9 +6,7 @@ enum TvRemotePlaybackCommand { toggle, play, pause }
 /// Returns a transport command only for explicit media keys. OK/Enter/Space
 /// remain handled by the player focus handler so their reveal/toggle behavior
 /// is preserved.
-TvRemotePlaybackCommand? tvRemotePlaybackCommandForKey(
-  LogicalKeyboardKey key,
-) {
+TvRemotePlaybackCommand? tvRemotePlaybackCommandForKey(LogicalKeyboardKey key) {
   if (key == LogicalKeyboardKey.mediaPlayPause) {
     return TvRemotePlaybackCommand.toggle;
   }
