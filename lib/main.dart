@@ -801,24 +801,6 @@ const List<OttBrand> _brands = [
     fallbackGenre: 'Sci-Fi',
     hasCatalog: true,
   ),
-  OttBrand(
-    name: 'SONYLIV',
-    shortId: 'sonyliv',
-    color: Color(0xFF0057B7),
-    fallbackGenre: 'Comedy',
-  ),
-  OttBrand(
-    name: 'ZEE5',
-    shortId: 'zee',
-    color: Color(0xFF8230C6),
-    fallbackGenre: 'Mystery',
-  ),
-  OttBrand(
-    name: 'JIOHOTSTAR',
-    shortId: 'jhs',
-    color: Color(0xFFE5005C),
-    fallbackGenre: 'Action',
-  ),
 ];
 
 class ManagedAddon {
@@ -3282,6 +3264,36 @@ class _HomeScreenState extends State<HomeScreen> {
           title: 'Global • Fantasy',
           primaryUrl: '$_cinemeta/catalog/movie/top/genre=Fantasy.json',
         ),
+        CatalogRowSpec(
+          title: 'Global Series • Drama',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Drama.json',
+          type: 'series',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Crime',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Crime.json',
+          type: 'series',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Comedy',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Comedy.json',
+          type: 'series',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Sci-Fi',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Sci-Fi.json',
+          type: 'series',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Mystery',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Mystery.json',
+          type: 'series',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Animation',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Animation.json',
+          type: 'series',
+        ),
       ]);
     }
 
@@ -3498,18 +3510,6 @@ class _HomeScreenState extends State<HomeScreen> {
               !indiaCatalogLoading &&
               indianCatalogRowTitles.isEmpty)
             SliverToBoxAdapter(child: _buildIndiaCatalogEmptyState()),
-
-          if (activeBrandIndex != null &&
-              !_brands[activeBrandIndex!].hasCatalog)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Text(
-                  '${_brands[activeBrandIndex!].name} catalog is not declared by the connected Streaming Catalogs addon. Add a provider-specific catalog addon; generic fallback content is intentionally not shown.',
-                  style: const TextStyle(color: _muted, fontSize: 14),
-                ),
-              ),
-            ),
 
           ..._buildSpecs().map(
             (spec) => SliverToBoxAdapter(

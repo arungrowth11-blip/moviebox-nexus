@@ -36,3 +36,8 @@ GitHub Actions runs formatting, analysis, tests, and release APK packaging. A su
 - The optional Indian Cinema community catalogue supports multiple Indian languages and requires the user's own TMDB credential during its external configuration flow. Its generated manifest must be installed by the user in Addons.
 - Global popular rows and genre rails are explicitly labelled Global and are not presented as India-specific rankings.
 - Historical Indian restricted-service names are shown only in an informational register. They are not installed as addons or offered as stream/playback routes. The February 2026 group is marked as press-reported rather than an official published MIB list.
+
+
+- Universal Search queries global Cinemeta plus configured addon catalogues only when their manifests explicitly declare the Stremio search extra. Addons without search capability are not probed with guessed routes.
+- The Home OTT dock only displays built-in brands with a declared catalogue feed. Other configured providers appear through manifest-driven OTT Hubs/India shelves rather than empty provider placeholders.
+- Global series are also discoverable through genre-specific shelves; configured OTT/addon catalogues remain available in OTT Hubs.
