@@ -48,7 +48,7 @@ void main() {
     test('detects HLS AES-encrypted media keys', () {
       expect(
         mediaManifestDeclaresProtection(
-          '#EXTM3U\\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\\n',
+          '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n',
         ),
         isTrue,
       );
@@ -66,7 +66,7 @@ void main() {
     test('allows clear HLS and unprotected DASH manifests', () {
       expect(
         mediaManifestDeclaresProtection(
-          '#EXTM3U\\n#EXTINF:6,\\nsegment.ts\\n',
+          '#EXTM3U\n#EXTINF:6,\nsegment.ts\n',
         ),
         isFalse,
       );
@@ -81,7 +81,7 @@ void main() {
     test('does not classify an explicit HLS METHOD=NONE as encrypted', () {
       expect(
         mediaManifestDeclaresProtection(
-          '#EXTM3U\\n#EXT-X-KEY:METHOD=NONE\\n',
+          '#EXTM3U\n#EXT-X-KEY:METHOD=NONE\n',
         ),
         isFalse,
       );
