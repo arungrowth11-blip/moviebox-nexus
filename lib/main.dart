@@ -2929,7 +2929,7 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
               ),
             ],
           ),
-      ),
+        ),
       ),
     );
   }
