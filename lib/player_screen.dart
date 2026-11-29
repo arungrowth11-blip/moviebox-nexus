@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_vlc_player/flutter_vlc_player.dart';
 import 'package:moviebox_nexus/src/diagnostics/github_diagnostics_uploader.dart';
+import 'package:moviebox_nexus/src/diagnostics/player_log_sanitizer.dart';
 import 'package:moviebox_nexus/src/player/media3_startup_policy.dart';
 
 const Color _movieBoxRed = Color(0xFFE50914);
@@ -151,7 +152,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final method = paused ? 'pausePlayback' : 'resumePlayback';
     unawaited(
       _torrentDiagnostics.invokeMethod<void>(method).catchError((Object error) {
-        debugPrint('MovieBox torrent background state change failed: $error');
+        safeMovieBoxDebugPrint('MovieBox torrent background state change failed: $error');
       }),
     );
   }
@@ -165,7 +166,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       // Keep playback functional on platforms that do not register Android's
       // display channel (for example, a Flutter desktop test runner).
     } catch (error) {
-      debugPrint('MovieBox player screen-awake update failed: $error');
+      safeMovieBoxDebugPrint('MovieBox player screen-awake update failed: $error');
     }
   }
 
@@ -186,7 +187,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           try {
             await _playMedia3Native(controller, reason: 'app resumed');
           } catch (error) {
-            debugPrint('MovieBox Media3 resume failed: $error');
+            safeMovieBoxDebugPrint('MovieBox Media3 resume failed: $error');
           }
         }());
       }
@@ -207,7 +208,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           try {
             await controller.pause();
           } catch (error) {
-            debugPrint('MovieBox Media3 background pause failed: $error');
+            safeMovieBoxDebugPrint('MovieBox Media3 background pause failed: $error');
           }
         }());
       }
@@ -345,7 +346,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (message != _torrentStatusMessage) {
         setState(() => _torrentStatusMessage = message);
       }
-      debugPrint('MovieBox torrent status poll failed: $error');
+      safeMovieBoxDebugPrint('MovieBox torrent status poll failed: $error');
     }
   }
 
@@ -397,7 +398,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           ? 'Media3 and the in-app VLC engine could not play this source. You can retry or open the same HTTP stream in the VLC app installed on this phone. DRM-protected streams may still be unavailable.'
           : 'Media3 and the in-app VLC engine could not start this source. Retry or choose another source.';
     });
-    debugPrint('MovieBox in-app VLC fallback failed: $reason');
+    safeMovieBoxDebugPrint('MovieBox in-app VLC fallback failed: $reason');
   }
 
   Future<void> _openExternalVlc() async {
@@ -454,18 +455,18 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (mounted) setState(() {});
           unawaited(_uploadDiagnosticIfAlreadyConnected(reportId));
         }
-        debugPrint(
+        safeMovieBoxDebugPrint(
           'MovieBox private playback diagnostics saved: '
           '${report?['reportId']} '
           '(retained=${report?['retainedReports']}).',
         );
       } else {
         _torrentFailureDiagnosticCaptured = false;
-        debugPrint('MovieBox playback diagnostic save returned no report.');
+        safeMovieBoxDebugPrint('MovieBox playback diagnostic save returned no report.');
       }
     } catch (error) {
       _torrentFailureDiagnosticCaptured = false;
-      debugPrint('MovieBox could not save playback diagnostics: $error');
+      safeMovieBoxDebugPrint('MovieBox could not save playback diagnostics: $error');
     }
   }
 
@@ -481,7 +482,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           .invokeMapMethod<String, dynamic>('getStatus')
           .timeout(const Duration(seconds: 4));
     } catch (error) {
-      debugPrint('MovieBox torrent failure diagnostics unavailable: $error');
+      safeMovieBoxDebugPrint('MovieBox torrent failure diagnostics unavailable: $error');
     }
 
     if (!mounted || _disposed) return;
@@ -536,7 +537,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             ? 'Media3 failed while opening the torrent stream, and native diagnostics could not be read. VLC was not started because an alternate decoder cannot fix an unverified or undelivered torrent piece. $reason'
             : 'Torrent transport has not delivered video bytes to the player. VLC was not started because it would request the same incomplete torrent stream. Retry keeps the embedded torrent source active. $details';
       });
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox torrent transport failure (no VLC fallback): $reason; $details',
       );
       return;
@@ -577,7 +578,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _torrentStatusMessage =
           'Recovering torrent playback at ${_timeText(Duration(milliseconds: _pendingPositionMs))}…';
     });
-    debugPrint(
+    safeMovieBoxDebugPrint(
       'MovieBox embedded torrent recovery '
       '${_torrentRecoveryAttempts}/2 at ${_pendingPositionMs}ms: $reason',
     );
@@ -650,7 +651,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
     await native.play();
-    debugPrint(
+    safeMovieBoxDebugPrint(
       'MovieBox Media3 native play [$reason]: '
       'isPlaying=${native.value.isPlaying}, position=${native.value.position}',
     );
@@ -661,7 +662,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final generation = ++_media3Generation;
     final queued = _media3Transition
         .catchError((Object error) {
-          debugPrint('MovieBox previous Media3 transition failed: $error');
+          safeMovieBoxDebugPrint('MovieBox previous Media3 transition failed: $error');
         })
         .then((_) => _startMedia3Serialized(generation));
     _media3Transition = queued;
@@ -673,7 +674,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await nativeController?.pause();
     } catch (error) {
-      debugPrint('MovieBox Media3 pause before release failed: $error');
+      safeMovieBoxDebugPrint('MovieBox Media3 pause before release failed: $error');
     }
 
     // BetterPlayerController owns its VideoPlayerController. Its
@@ -696,7 +697,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       try {
         await _disposeMedia3Safely(previous);
       } catch (error) {
-        debugPrint(
+        safeMovieBoxDebugPrint(
           'MovieBox old Media3 controller did not release safely: $error',
         );
         if (mounted && !_disposed && generation == _media3Generation) {
@@ -912,7 +913,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           controller,
           reason: 'Media3 setup complete',
         ).catchError((Object error) {
-          debugPrint('MovieBox Media3 initial native play failed: $error');
+          safeMovieBoxDebugPrint('MovieBox Media3 initial native play failed: $error');
         }),
       );
     }
@@ -946,7 +947,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         final details =
             event.parameters?.toString() ??
             'Unsupported stream or network error';
-        debugPrint('MovieBox Media3 exception: $details');
+        safeMovieBoxDebugPrint('MovieBox Media3 exception: $details');
         // BetterPlayer dispatches events while iterating its listener list.
         // Defer fallback/disposal until that iteration has completed.
         scheduleMicrotask(() {
@@ -1062,7 +1063,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             controller,
             reason: 'startup clock retry',
           ).catchError((Object error) {
-            debugPrint('MovieBox Media3 playback-start retry failed: $error');
+            safeMovieBoxDebugPrint('MovieBox Media3 playback-start retry failed: $error');
           }),
         );
       }
@@ -1102,7 +1103,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           nativeSnapshotAvailable = true;
         }
       } catch (error) {
-        debugPrint('MovieBox first-byte diagnostics unavailable: $error');
+        safeMovieBoxDebugPrint('MovieBox first-byte diagnostics unavailable: $error');
       }
     }
     if (!mounted || _disposed || _usingVlc || !identical(_media3, controller)) {
@@ -1177,7 +1178,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (tracker.isNotEmpty) 'tracker: $tracker',
         if (lastError.isNotEmpty) 'last piece/HTTP error: $lastError',
       ].join(' • ');
-      debugPrint('MovieBox torrent first-byte failure: $details');
+      safeMovieBoxDebugPrint('MovieBox torrent first-byte failure: $details');
       setState(() {
         _loading = false;
         _torrentStatusMessage =
@@ -1310,7 +1311,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
       // A VLC source can fail after initialization; the listener below surfaces it.
       if (reason.isNotEmpty) {
-        debugPrint('MovieBox player fallback: $reason');
+        safeMovieBoxDebugPrint('MovieBox player fallback: $reason');
       }
       if (mounted) setState(() {});
     } catch (error) {
@@ -1400,7 +1401,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           : null;
       if (preferred != null) await controller.setAudioTrack(preferred.key);
     } catch (error) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox VLC Hindi-first audio selection unavailable: $error',
       );
     }
@@ -1425,7 +1426,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await widget.onSave(position);
     } catch (error) {
-      debugPrint('MovieBox resume save failed: $error');
+      safeMovieBoxDebugPrint('MovieBox resume save failed: $error');
     }
   }
 
@@ -1509,7 +1510,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             timer.cancel();
             return;
           } catch (error) {
-            debugPrint('MovieBox delayed Hindi audio selection failed: $error');
+            safeMovieBoxDebugPrint('MovieBox delayed Hindi audio selection failed: $error');
           }
         }
 
@@ -1890,9 +1891,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         reportId: reportId,
         reportJson: reportJson,
       );
-      debugPrint('MovieBox previous private failure report uploaded.');
+      safeMovieBoxDebugPrint('MovieBox previous private failure report uploaded.');
     } catch (error) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox previous private failure report upload skipped: $error',
       );
     }
@@ -1914,11 +1915,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         reportId: reportId,
         reportJson: reportJson,
       );
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox failure report uploaded to the private diagnostics repository.',
       );
     } catch (error) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox automatic private diagnostics upload failed: $error',
       );
     }
@@ -2316,7 +2317,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await _media3Transition.timeout(const Duration(seconds: 12));
     } catch (error) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox Media3 transition did not settle during exit: $error',
       );
       return;
@@ -2328,7 +2329,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       try {
         await _disposeMedia3Safely(media3);
       } catch (error) {
-        debugPrint('MovieBox Media3 disposal during exit failed: $error');
+        safeMovieBoxDebugPrint('MovieBox Media3 disposal during exit failed: $error');
         return;
       }
     }
@@ -2339,7 +2340,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       try {
         await _releaseVlcSafely(vlc);
       } catch (error) {
-        debugPrint('MovieBox VLC disposal during exit failed: $error');
+        safeMovieBoxDebugPrint('MovieBox VLC disposal during exit failed: $error');
         return;
       }
     }
@@ -2350,7 +2351,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             .invokeMethod<void>('stopPlayback')
             .timeout(const Duration(seconds: 20));
       } catch (error) {
-        debugPrint(
+        safeMovieBoxDebugPrint(
           'MovieBox torrent cleanup after player release failed: $error',
         );
       }
@@ -2361,7 +2362,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       controller.removeListener(_onVlcChanged);
     } catch (error) {
-      debugPrint('MovieBox VLC listener cleanup failed: $error');
+      safeMovieBoxDebugPrint('MovieBox VLC listener cleanup failed: $error');
     }
 
     try {
@@ -2371,13 +2372,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     } catch (error) {
       // VLC may report a stale initialized value while native setup is still
       // unwinding. Do not let that prevent the controller from being disposed.
-      debugPrint('MovieBox VLC stop during cleanup was skipped: $error');
+      safeMovieBoxDebugPrint('MovieBox VLC stop during cleanup was skipped: $error');
     }
 
     try {
       await controller.dispose();
     } catch (error) {
-      debugPrint('MovieBox VLC dispose cleanup failed: $error');
+      safeMovieBoxDebugPrint('MovieBox VLC dispose cleanup failed: $error');
     }
   }
 
