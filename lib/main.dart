@@ -591,7 +591,7 @@ String? declaredPublicDomainRights(Map<String, dynamic> item) {
   for (final candidate in candidates) {
     if (candidate is! String) continue;
     final value = candidate.trim().toLowerCase();
-    if (RegExp(r'\\bcc0(?:\\s*1\\.0)?\\b').hasMatch(value) ||
+    if (RegExp(r'\bcc0(?:\s*1\.0)?\b').hasMatch(value) ||
         value == 'public domain' ||
         value == 'public-domain' ||
         value == 'public domain mark' ||
@@ -644,7 +644,7 @@ class StreamLink {
     seeders: seeders ?? this.seeders,
     fileIdx: fileIdx,
     trackers: trackers ?? this.trackers,
-    rightsLabel: rightsLabel,
+    rightsLabel: this.rightsLabel,
   );
 
   int get score {
