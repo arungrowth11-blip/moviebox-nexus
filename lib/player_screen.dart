@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_vlc_player/flutter_vlc_player.dart';
 import 'package:moviebox_nexus/src/diagnostics/github_diagnostics_uploader.dart';
 import 'package:moviebox_nexus/src/diagnostics/player_log_sanitizer.dart';
+import 'package:moviebox_nexus/src/platform/tv_remote_media_keys.dart';
 import 'package:moviebox_nexus/src/player/media3_startup_policy.dart';
 
 const Color _movieBoxRed = Color(0xFFE50914);
@@ -1833,6 +1834,41 @@ class _PlayerScreenState extends State<PlayerScreen>
       return KeyEventResult.handled;
     }
 
+    final mediaCommand = tvRemotePlaybackCommandForKey(key);
+    if (mediaCommand != null) {
+      if (_usingVlc) {
+        final isPlaying = _vlc?.value.isPlaying ?? false;
+        switch (mediaCommand) {
+          case TvRemotePlaybackCommand.toggle:
+            unawaited(_toggleVlcPlayback());
+          case TvRemotePlaybackCommand.play:
+            if (!isPlaying) unawaited(_vlc?.play() ?? Future<void>.value());
+          case TvRemotePlaybackCommand.pause:
+            if (isPlaying) unawaited(_vlc?.pause() ?? Future<void>.value());
+        }
+      } else {
+        final controller = _media3;
+        if (controller != null) {
+          final isPlaying = controller.isPlaying() == true;
+          switch (mediaCommand) {
+            case TvRemotePlaybackCommand.toggle:
+              if (isPlaying) {
+                unawaited(controller.pause());
+              } else {
+                unawaited(_playMedia3Native(controller, reason: 'TV media play/pause key'));
+              }
+            case TvRemotePlaybackCommand.play:
+              if (!isPlaying) {
+                unawaited(_playMedia3Native(controller, reason: 'TV media play key'));
+              }
+            case TvRemotePlaybackCommand.pause:
+              if (isPlaying) unawaited(controller.pause());
+          }
+        }
+      }
+      _showRemotePlayerControls(autoHide: mediaCommand != TvRemotePlaybackCommand.pause);
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.select ||
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.space ||
