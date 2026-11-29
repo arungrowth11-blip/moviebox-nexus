@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
@@ -185,7 +186,7 @@ class GitHubDiagnosticsUploader {
         'Diagnostic report is empty or exceeds the safe size limit.',
       );
     }
-    _validateSanitizedReport(reportJson);
+    validateSanitizedReport(reportJson);
 
     final uploadedIds = await _readUploadedReportIds();
     if (uploadedIds.contains(reportId)) return _privateBlobUrl(reportId);
@@ -375,7 +376,8 @@ class GitHubDiagnosticsUploader {
     }
   }
 
-  static void _validateSanitizedReport(String reportJson) {
+  @visibleForTesting
+  static void validateSanitizedReport(String reportJson) {
     final decoded = jsonDecode(reportJson);
     if (decoded is! Map || decoded['schemaVersion'] != 1) {
       throw StateError('Unsupported playback diagnostic report format.');
@@ -383,18 +385,21 @@ class GitHubDiagnosticsUploader {
 
     // Native storage sanitizes on write. Check again at the upload boundary.
     final forbidden = <RegExp>[
-      RegExp(r'(?i)\bmagnet:\?'),
-      RegExp(r'(?i)\b(?:https?|udp)://'),
+      RegExp(r'\bmagnet:\?', caseSensitive: false),
+      RegExp(r'\b(?:https?|udp)://', caseSensitive: false),
       RegExp(r'\b[a-fA-F0-9]{40}\b'),
       RegExp(r'\b[A-Z2-7]{32}\b', caseSensitive: false),
       RegExp(
-        r'(?i)(?:(?:[0-9a-f]{1,4}:){1,7}|:)(?::[0-9a-f]{1,4}){1,7}|::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}',
+        r'(?:(?:[0-9a-f]{1,4}:){1,7}|:)(?::[0-9a-f]{1,4}){1,7}|::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}',
+        caseSensitive: false,
       ),
       RegExp(
-        r'(?i)(?:/data/(?:user|user_de)/\d+/|/data/data/|/data/media/\d+/|/storage/emulated/\d+/|/storage/self/primary/|/storage/[A-Fa-f0-9-]{4,}/|/mnt/sdcard/|/sdcard/)',
+        r'(?:/data/(?:user|user_de)/\d+/|/data/data/|/data/media/\d+/|/storage/emulated/\d+/|/storage/self/primary/|/storage/[A-Fa-f0-9-]{4,}/|/mnt/sdcard/|/sdcard/)',
+        caseSensitive: false,
       ),
       RegExp(
-        r'(?i)\b(?:token|authorization|password|secret|api[_-]?key)\s*[:=]\s*[^\s,;]+',
+        r'\b(?:token|authorization|password|secret|api[_-]?key)\s*[:=]\s*[^\s,;]+',
+        caseSensitive: false,
       ),
     ];
     if (forbidden.any((pattern) => pattern.hasMatch(reportJson))) {

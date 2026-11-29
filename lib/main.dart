@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'player_screen.dart';
+import 'src/platform/tv_tab_back_stack.dart';
 
 const _bg = Color(0xFF0A0B10);
 const _panel = Color(0xFF141724);
@@ -2186,6 +2187,7 @@ class _RootShellState extends State<RootShell> {
 
   int tab = 0;
   final Set<int> _visitedTabs = <int>{0};
+  final TvTabBackStack _tabBackStack = TvTabBackStack();
   HttpServer? _server;
   String remoteUrl = '';
   String _remoteToken = '';
@@ -2701,7 +2703,6 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
           await _save();
         },
         onPlay: (title, url, key, {onNext, headers}) {
-          Navigator.pop(context);
           _pushPlayer(
             title,
             url,
@@ -2721,6 +2722,60 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
     engine.close();
     addonManager.close();
     super.dispose();
+  }
+
+  void _selectTab(int nextTab) {
+    if (nextTab == tab || nextTab < 0 || nextTab >= 7) return;
+    _tabBackStack.recordTransition(tab, nextTab);
+    setState(() {
+      tab = nextTab;
+      _visitedTabs.add(nextTab);
+    });
+  }
+
+  void _handleRootBack() {
+    final previousTab = _tabBackStack.popPrevious(tab);
+    if (previousTab != null) {
+      setState(() {
+        tab = previousTab;
+        _visitedTabs.add(previousTab);
+      });
+      return;
+    }
+    if (tab != 0) {
+      setState(() {
+        tab = 0;
+        _visitedTabs.add(0);
+      });
+      return;
+    }
+    unawaited(_confirmTvExit());
+  }
+
+  Future<void> _confirmTvExit() async {
+    final shouldExit = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: _panel,
+        title: const Text('Exit MovieBox?'),
+        content: const Text(
+          'Your watch position is saved automatically. Exit MovieBox now?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Stay'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Exit'),
+          ),
+        ],
+      ),
+    );
+    if (shouldExit == true && mounted) {
+      await SystemNavigator.pop();
+    }
   }
 
   @override
@@ -2743,8 +2798,13 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
       Icons.apps_rounded,
       Icons.extension_rounded,
     ];
-    return Scaffold(
-      body: SafeArea(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _handleRootBack();
+      },
+      child: Scaffold(
+        body: SafeArea(
         child: Column(
           children: [
             Container(
@@ -2814,10 +2874,7 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
                           backgroundColor: _panel,
                           selectedIndex: tab,
                           labelType: NavigationRailLabelType.all,
-                          onDestinationSelected: (index) => setState(() {
-                            tab = index;
-                            _visitedTabs.add(index);
-                          }),
+                          onDestinationSelected: _selectTab,
                           destinations: [
                             for (var i = 0; i < tabs.length; i++)
                               NavigationRailDestination(
@@ -2852,10 +2909,7 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
                                 child: _FButton(
                                   label: tabs[i],
                                   active: tab == i,
-                                  onTap: () => setState(() {
-                                    tab = i;
-                                    _visitedTabs.add(i);
-                                  }),
+                                  onTap: () => _selectTab(i),
                                 ),
                               ),
                           ],
@@ -2869,6 +2923,7 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
             ),
           ],
         ),
+      ),
       ),
     );
   }

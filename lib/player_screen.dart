@@ -83,6 +83,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   Timer? _torrentPlaybackStallTimer;
   Timer? _torrentRecoveryResetTimer;
   Timer? _preferredHindiAudioTimer;
+  Timer? _remoteControlsHideTimer;
+  StreamSubscription<bool>? _media3ControlsVisibilitySubscription;
   bool _torrentRecoveryInProgress = false;
   bool _torrentPlaybackProgressObserved = false;
   int _torrentRecoveryAttempts = 0;
@@ -119,6 +121,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _media3InitializedPending = false;
   bool _media3UsesAdaptiveTracks = false;
   bool _preferredHindiAudioApplied = false;
+  bool _preferredVlcAudioApplied = false;
   final FocusNode _focusNode = FocusNode(debugLabel: 'MovieBoxPlayer');
 
   @override
@@ -172,7 +175,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (state == AppLifecycleState.resumed) {
       unawaited(_setPlaybackScreenAwake(true));
       _setTorrentBackgroundPaused(false);
-      if (_usingVlc) return;
+      if (_usingVlc) {
+        if (_vlc?.value.isPlaying == true) _showRemotePlayerControls();
+        return;
+      }
       final controller = _media3;
       if (_resumeMedia3AfterLifecyclePause && controller != null) {
         _resumeMedia3AfterLifecyclePause = false;
@@ -184,11 +190,13 @@ class _PlayerScreenState extends State<PlayerScreen>
           }
         }());
       }
+      if (controller?.isPlaying() == true) _showRemotePlayerControls();
       return;
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      _remoteControlsHideTimer?.cancel();
       unawaited(_setPlaybackScreenAwake(false));
       _setTorrentBackgroundPaused(true);
       if (_usingVlc) return;
@@ -761,15 +769,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
 
     final controls = BetterPlayerControlsConfiguration(
-      controlBarColor: const Color(0xDD08090D),
-      textColor: Colors.white,
-      iconsColor: Colors.white,
+      controlBarColor: const Color(0xD90B1220),
+      textColor: const Color(0xFFF3FAFF),
+      iconsColor: const Color(0xFFB9F5FF),
       progressBarPlayedColor: _movieBoxRed,
       progressBarHandleColor: _movieBoxCyan,
       progressBarBufferedColor: Colors.white54,
       progressBarBackgroundColor: Colors.white24,
       loadingColor: _movieBoxCyan,
-      controlsHideTime: const Duration(seconds: 4),
+      controlsHideTime: const Duration(seconds: 5),
       enableFullscreen: true,
       enableMute: true,
       enableProgressText: true,
@@ -823,6 +831,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (_disposed || !mounted || generation != _media3Generation) return;
       nextController = BetterPlayerController(configuration);
       _media3 = nextController;
+      _media3ControlsVisibilitySubscription?.cancel();
+      _media3ControlsVisibilitySubscription =
+          nextController.controlsVisibilityStream.listen((visible) {
+        if (!mounted || _disposed || !identical(_media3, nextController)) return;
+        if (_controlsVisible != visible) {
+          setState(() => _controlsVisible = visible);
+        }
+        if (!visible) _remoteControlsHideTimer?.cancel();
+      });
       if (mounted) setState(() {});
       // Cold start can require 65s for metadata, then three first-piece
       // waits (45s each) with two one-second retry gaps: 202s worst case.
@@ -899,6 +916,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_media3UsesAdaptiveTracks) {
       _schedulePreferredHindiAudio(controller);
     }
+    _showRemotePlayerControls();
     _reportPrepared();
     setState(() {
       _loading = false;
@@ -1208,6 +1226,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
 
     _vlcInitStarted = true;
+    _preferredVlcAudioApplied = false;
     final transitionGeneration = ++_media3Generation;
     try {
       await _media3Transition.timeout(const Duration(seconds: 12));
@@ -1303,6 +1322,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (controller == null) return;
     final value = controller.value;
 
+    if (value.isInitialized && !_preferredVlcAudioApplied) {
+      _preferredVlcAudioApplied = true;
+      unawaited(_applyPreferredVlcAudio(controller));
+    }
+
     if (value.isInitialized && _loading) {
       if (_pendingPositionMs > 5000 && !_isLive) {
         final position = Duration(milliseconds: _pendingPositionMs);
@@ -1332,6 +1356,38 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
+  Future<void> _applyPreferredVlcAudio(VlcPlayerController controller) async {
+    if (!mounted || _disposed || !identical(_vlc, controller)) return;
+    try {
+      final tracks = await controller.getAudioTracks();
+      if (!mounted || _disposed || !identical(_vlc, controller)) return;
+      final entries = tracks.entries.toList()
+        ..sort((a, b) => a.key.compareTo(b.key));
+      bool isHindi(String label) {
+        final value = label.toLowerCase();
+        return value.contains('hindi') || value.contains('हिंदी') ||
+            RegExp(r'(^|[^a-z])hin([^a-z]|$)', caseSensitive: false)
+                .hasMatch(value);
+      }
+      bool isEnglish(String label) {
+        final value = label.toLowerCase();
+        return value.contains('english') ||
+            RegExp(r'(^|[^a-z])eng([^a-z]|$)', caseSensitive: false)
+                .hasMatch(value);
+      }
+      final hindi = entries.where((entry) => isHindi(entry.value)).toList();
+      final english = entries.where((entry) => isEnglish(entry.value)).toList();
+      final preferred = hindi.isNotEmpty
+          ? hindi.first
+          : english.isNotEmpty
+          ? english.first
+          : null;
+      if (preferred != null) await controller.setAudioTrack(preferred.key);
+    } catch (error) {
+      debugPrint('MovieBox VLC Hindi-first audio selection unavailable: $error');
+    }
+  }
+
   Future<void> _savePosition() async {
     if (_disposed) return;
     int position = 0;
@@ -1358,12 +1414,13 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _toggleVlcPlayback() async {
     final controller = _vlc;
     if (controller == null || !controller.value.isInitialized) return;
-    if (controller.value.isPlaying) {
+    final wasPlaying = controller.value.isPlaying;
+    if (wasPlaying) {
       await controller.pause();
     } else {
       await controller.play();
     }
-    if (mounted) setState(() => _controlsVisible = true);
+    _showRemotePlayerControls(autoHide: !wasPlaying);
   }
 
   Future<void> _seekVlc(int seconds) async {
@@ -1383,12 +1440,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _schedulePreferredHindiAudio(BetterPlayerController controller) {
     if (_disposed || _preferredHindiAudioApplied) return;
     _preferredHindiAudioTimer?.cancel();
-    // Preserve the broadcaster's selected/default rendition for live channels.
-    if (_isLive) {
-      _preferredHindiAudioApplied = true;
-      return;
-    }
-
+    // Prefer Hindi for VOD and live streams whenever the manifest publishes
+    // an alternate Hindi track. English is the only language fallback.
     var attempts = 0;
     _preferredHindiAudioTimer = Timer.periodic(
       const Duration(milliseconds: 500),
@@ -1404,7 +1457,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         final tracks =
             controller.betterPlayerAsmsAudioTracks ??
             const <BetterPlayerAsmsAudioTrack>[];
-        final hindi = tracks.where((track) {
+        bool isHindi(BetterPlayerAsmsAudioTrack track) {
           final language = (track.language ?? '').toLowerCase();
           final label = (track.label ?? '').toLowerCase();
           return language == 'hi' ||
@@ -1412,11 +1465,26 @@ class _PlayerScreenState extends State<PlayerScreen>
               language.startsWith('hi-') ||
               label.contains('hindi') ||
               label.contains('हिंदी');
-        }).toList();
+        }
+        bool isEnglish(BetterPlayerAsmsAudioTrack track) {
+          final language = (track.language ?? '').toLowerCase();
+          final label = (track.label ?? '').toLowerCase();
+          return language == 'en' ||
+              language == 'eng' ||
+              language.startsWith('en-') ||
+              label.contains('english');
+        }
+        final hindi = tracks.where(isHindi).toList();
+        final english = tracks.where(isEnglish).toList();
+        final preferred = hindi.isNotEmpty
+            ? hindi.first
+            : english.isNotEmpty
+            ? english.first
+            : null;
 
-        if (hindi.isNotEmpty) {
+        if (preferred != null) {
           try {
-            controller.setAudioTrack(hindi.first);
+            controller.setAudioTrack(preferred);
             _preferredHindiAudioApplied = true;
             timer.cancel();
             return;
@@ -1646,38 +1714,80 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
+  bool get _remoteControlsVisible => _controlsVisible;
+
+  void _showRemotePlayerControls({bool autoHide = true}) {
+    if (!mounted || _disposed) return;
+    if (_usingVlc) {
+      if (!_controlsVisible) setState(() => _controlsVisible = true);
+    } else {
+      _media3?.setControlsVisibility(true);
+      if (!_controlsVisible) setState(() => _controlsVisible = true);
+    }
+    _remoteControlsHideTimer?.cancel();
+    if (autoHide) _scheduleRemoteControlsAutoHide();
+  }
+
+  void _hideRemotePlayerControls() {
+    if (!mounted || _disposed) return;
+    _remoteControlsHideTimer?.cancel();
+    if (_usingVlc) {
+      if (_controlsVisible) setState(() => _controlsVisible = false);
+    } else {
+      _media3?.setControlsVisibility(false);
+      if (_controlsVisible) setState(() => _controlsVisible = false);
+    }
+  }
+
+  void _scheduleRemoteControlsAutoHide() {
+    _remoteControlsHideTimer?.cancel();
+    _remoteControlsHideTimer = Timer(const Duration(seconds: 5), () {
+      if (!mounted || _disposed) return;
+      final isPlaying = _usingVlc
+          ? (_vlc?.value.isPlaying ?? false)
+          : (_media3?.isPlaying() ?? false);
+      if (isPlaying) _hideRemotePlayerControls();
+    });
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
 
-    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
-      Navigator.maybePop(context);
+    if (key == LogicalKeyboardKey.escape ||
+        key == LogicalKeyboardKey.goBack ||
+        key == LogicalKeyboardKey.browserBack ||
+        key == LogicalKeyboardKey.backspace ||
+        key == LogicalKeyboardKey.gameButtonB) {
+      _remoteControlsHideTimer?.cancel();
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) {
+        navigator.pop();
+      } else {
+        unawaited(navigator.maybePop());
+      }
       return KeyEventResult.handled;
     }
 
-    if (_usingVlc) {
-      if (key == LogicalKeyboardKey.select ||
-          key == LogicalKeyboardKey.enter ||
-          key == LogicalKeyboardKey.space ||
-          key == LogicalKeyboardKey.gameButtonA) {
-        unawaited(_toggleVlcPlayback());
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowLeft) {
-        unawaited(_seekVlc(-10));
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowRight) {
-        unawaited(_seekVlc(10));
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowUp ||
-          key == LogicalKeyboardKey.arrowDown) {
-        setState(() => _controlsVisible = !_controlsVisible);
-        return KeyEventResult.handled;
-      }
-    } else if (key == LogicalKeyboardKey.arrowLeft ||
+    if (key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown) {
+      _showRemotePlayerControls();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.arrowLeft ||
         key == LogicalKeyboardKey.arrowRight) {
+      if (!_remoteControlsVisible) {
+        _showRemotePlayerControls();
+        return KeyEventResult.handled;
+      }
+      if (_usingVlc) {
+        if (!_isLive) {
+          unawaited(_seekVlc(key == LogicalKeyboardKey.arrowLeft ? -10 : 10));
+        }
+        _showRemotePlayerControls();
+        return KeyEventResult.handled;
+      }
       final controller = _media3;
       final value = controller?.videoPlayerController?.value;
       if (controller != null &&
@@ -1687,23 +1797,38 @@ class _PlayerScreenState extends State<PlayerScreen>
         final delta = key == LogicalKeyboardKey.arrowLeft ? -10 : 10;
         final target = value.position + Duration(seconds: delta);
         final duration = value.duration;
-        if (duration == null) return KeyEventResult.handled;
-        final clamped = target < Duration.zero
-            ? Duration.zero
-            : (target > duration ? duration : target);
-        unawaited(controller.seekTo(clamped));
-        return KeyEventResult.handled;
+        if (duration != null) {
+          final clamped = target < Duration.zero
+              ? Duration.zero
+              : (target > duration ? duration : target);
+          unawaited(controller.seekTo(clamped));
+        }
       }
-    } else if (key == LogicalKeyboardKey.select ||
+      _showRemotePlayerControls();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.select ||
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.space ||
         key == LogicalKeyboardKey.gameButtonA) {
+      if (!_remoteControlsVisible) {
+        _showRemotePlayerControls();
+        return KeyEventResult.handled;
+      }
+      if (_usingVlc) {
+        unawaited(_toggleVlcPlayback());
+        return KeyEventResult.handled;
+      }
       final controller = _media3;
       if (controller != null) {
-        if (controller.isPlaying() == true) {
+        final wasPlaying = controller.isPlaying() == true;
+        if (wasPlaying) {
           unawaited(controller.pause());
+          _showRemotePlayerControls(autoHide: false);
         } else {
-          unawaited(_playMedia3Native(controller, reason: 'remote play key'));
+          unawaited(_playMedia3Native(controller, reason: 'TV remote play key'));
+          _showRemotePlayerControls();
         }
         return KeyEventResult.handled;
       }
@@ -2244,6 +2369,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _torrentPlaybackStallTimer?.cancel();
     _torrentRecoveryResetTimer?.cancel();
     _preferredHindiAudioTimer?.cancel();
+    _remoteControlsHideTimer?.cancel();
+    _media3ControlsVisibilitySubscription?.cancel();
     // Native decoders release before stopPlayback closes the torrent server.
     unawaited(_releasePlayerResources());
 
@@ -2266,7 +2393,11 @@ class _PlayerScreenState extends State<PlayerScreen>
           behavior: HitTestBehavior.opaque,
           onTap: () {
             if (_usingVlc) {
-              setState(() => _controlsVisible = !_controlsVisible);
+              if (_controlsVisible) {
+                _hideRemotePlayerControls();
+              } else {
+                _showRemotePlayerControls();
+              }
             }
           },
           child: Stack(
