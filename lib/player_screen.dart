@@ -835,14 +835,16 @@ class _PlayerScreenState extends State<PlayerScreen>
       nextController = BetterPlayerController(configuration);
       _media3 = nextController;
       _media3ControlsVisibilitySubscription?.cancel();
-      _media3ControlsVisibilitySubscription =
-          nextController.controlsVisibilityStream.listen((visible) {
-        if (!mounted || _disposed || !identical(_media3, nextController)) return;
-        if (_controlsVisible != visible) {
-          setState(() => _controlsVisible = visible);
-        }
-        if (!visible) _remoteControlsHideTimer?.cancel();
-      });
+      _media3ControlsVisibilitySubscription = nextController
+          .controlsVisibilityStream
+          .listen((visible) {
+            if (!mounted || _disposed || !identical(_media3, nextController))
+              return;
+            if (_controlsVisible != visible) {
+              setState(() => _controlsVisible = visible);
+            }
+            if (!visible) _remoteControlsHideTimer?.cancel();
+          });
       if (mounted) setState(() {});
       // Cold start can require 65s for metadata, then three first-piece
       // waits (45s each) with two one-second retry gaps: 202s worst case.
@@ -1372,15 +1374,22 @@ class _PlayerScreenState extends State<PlayerScreen>
         ..sort((a, b) => a.key.compareTo(b.key));
       bool isHindi(String label) {
         final value = label.toLowerCase();
-        return value.contains('hindi') || value.contains('हिंदी') ||
-            RegExp(r'(^|[^a-z])hin([^a-z]|$)', caseSensitive: false)
-                .hasMatch(value);
+        return value.contains('hindi') ||
+            value.contains('हिंदी') ||
+            RegExp(
+              r'(^|[^a-z])hin([^a-z]|$)',
+              caseSensitive: false,
+            ).hasMatch(value);
       }
+      }
+
       bool isEnglish(String label) {
         final value = label.toLowerCase();
         return value.contains('english') ||
-            RegExp(r'(^|[^a-z])eng([^a-z]|$)', caseSensitive: false)
-                .hasMatch(value);
+            RegExp(
+              r'(^|[^a-z])eng([^a-z]|$)',
+              caseSensitive: false,
+            ).hasMatch(value);
       }
       final hindi = entries.where((entry) => isHindi(entry.value)).toList();
       final english = entries.where((entry) => isEnglish(entry.value)).toList();
@@ -1391,7 +1400,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           : null;
       if (preferred != null) await controller.setAudioTrack(preferred.key);
     } catch (error) {
-      debugPrint('MovieBox VLC Hindi-first audio selection unavailable: $error');
+      debugPrint(
+        'MovieBox VLC Hindi-first audio selection unavailable: $error',
+      );
     }
   }
 
@@ -1473,6 +1484,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               label.contains('hindi') ||
               label.contains('हिंदी');
         }
+
         bool isEnglish(BetterPlayerAsmsAudioTrack track) {
           final language = (track.language ?? '').toLowerCase();
           final label = (track.label ?? '').toLowerCase();
@@ -1481,6 +1493,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               language.startsWith('en-') ||
               label.contains('english');
         }
+
         final hindi = tracks.where(isHindi).toList();
         final english = tracks.where(isEnglish).toList();
         final preferred = hindi.isNotEmpty
@@ -1838,7 +1851,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           unawaited(controller.pause());
           _showRemotePlayerControls(autoHide: false);
         } else {
-          unawaited(_playMedia3Native(controller, reason: 'TV remote play key'));
+          unawaited(
+            _playMedia3Native(controller, reason: 'TV remote play key'),
+          );
           _showRemotePlayerControls();
         }
         return KeyEventResult.handled;
@@ -2405,163 +2420,163 @@ class _PlayerScreenState extends State<PlayerScreen>
         },
         child: Scaffold(
           backgroundColor: Colors.black,
-        body: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            if (_usingVlc) {
-              if (_controlsVisible) {
-                _hideRemotePlayerControls();
-              } else {
-                _showRemotePlayerControls();
+          body: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (_usingVlc) {
+                if (_controlsVisible) {
+                  _hideRemotePlayerControls();
+                } else {
+                  _showRemotePlayerControls();
+                }
               }
-            }
-          },
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (_usingVlc && _vlc != null)
-                Center(
-                  child: VlcPlayer(
-                    controller: _vlc!,
-                    aspectRatio: _vlc!.value.aspectRatio > 0
-                        ? _vlc!.value.aspectRatio
-                        : 16 / 9,
-                    placeholder: const Center(
-                      child: CircularProgressIndicator(color: _movieBoxCyan),
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_usingVlc && _vlc != null)
+                  Center(
+                    child: VlcPlayer(
+                      controller: _vlc!,
+                      aspectRatio: _vlc!.value.aspectRatio > 0
+                          ? _vlc!.value.aspectRatio
+                          : 16 / 9,
+                      placeholder: const Center(
+                        child: CircularProgressIndicator(color: _movieBoxCyan),
+                      ),
                     ),
+                  )
+                else if (_media3 != null)
+                  Positioned.fill(child: BetterPlayer(controller: _media3!))
+                else
+                  const Center(
+                    child: CircularProgressIndicator(color: _movieBoxCyan),
                   ),
-                )
-              else if (_media3 != null)
-                Positioned.fill(child: BetterPlayer(controller: _media3!))
-              else
-                const Center(
-                  child: CircularProgressIndicator(color: _movieBoxCyan),
-                ),
-              if (_usingVlc && _vlc != null) _vlcControls(),
-              if (_loading) ...[
-                const Align(
-                  alignment: Alignment.center,
-                  child: CircularProgressIndicator(color: _movieBoxCyan),
-                ),
-                if (_isEmbeddedTorrent)
+                if (_usingVlc && _vlc != null) _vlcControls(),
+                if (_loading) ...[
+                  const Align(
+                    alignment: Alignment.center,
+                    child: CircularProgressIndicator(color: _movieBoxCyan),
+                  ),
+                  if (_isEmbeddedTorrent)
+                    Positioned(
+                      left: 24,
+                      right: 24,
+                      bottom: 72,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white12),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _torrentStatusMessage.isEmpty
+                                    ? 'Connecting to the real BitTorrent swarm…'
+                                    : _torrentStatusMessage,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 13,
+                                  height: 1.35,
+                                ),
+                              ),
+                              if (_torrentTechnicalLine.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  _torrentTechnicalLine,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Colors.white38,
+                                    fontSize: 10,
+                                    height: 1.3,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+                if (_error != null)
+                  _errorPanel(
+                    _error!,
+                    onRetry: _retryCurrentEngine,
+                    onOpenInVlc: _canOpenExternalVlc ? _openExternalVlc : null,
+                  ),
+                if (!_usingVlc && _media3 != null && _canSwitchToVlc)
                   Positioned(
-                    left: 24,
-                    right: 24,
-                    bottom: 72,
+                    top: MediaQuery.of(context).padding.top + 4,
+                    right: 58,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.white12),
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: IconButton(
+                        tooltip: 'Switch to VLC compatibility player',
+                        onPressed: () => unawaited(
+                          _switchToVlc('User selected VLC compatibility player'),
+                        ),
+                        icon: const Icon(
+                          Icons.switch_video,
+                          color: _movieBoxCyan,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (!_usingVlc && _media3 != null)
+                  Positioned(
+                    top: MediaQuery.of(context).padding.top + 4,
+                    right: 10,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: IconButton(
+                        tooltip: 'Audio language',
+                        onPressed: _showMedia3AudioTracks,
+                        icon: const Icon(Icons.audiotrack, color: _movieBoxCyan),
+                      ),
+                    ),
+                  ),
+                if (!_usingVlc && _media3 != null)
+                  Positioned(
+                    top: MediaQuery.of(context).padding.top + 4,
+                    left: 10,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(20),
                       ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
+                          horizontal: 12,
+                          vertical: 6,
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _torrentStatusMessage.isEmpty
-                                  ? 'Connecting to the real BitTorrent swarm…'
-                                  : _torrentStatusMessage,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 13,
-                                height: 1.35,
-                              ),
-                            ),
-                            if (_torrentTechnicalLine.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                _torrentTechnicalLine,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Colors.white38,
-                                  fontSize: 10,
-                                  height: 1.3,
-                                ),
-                              ),
-                            ],
-                          ],
+                        child: Text(
+                          _engineLabel,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11,
+                          ),
                         ),
                       ),
                     ),
                   ),
               ],
-              if (_error != null)
-                _errorPanel(
-                  _error!,
-                  onRetry: _retryCurrentEngine,
-                  onOpenInVlc: _canOpenExternalVlc ? _openExternalVlc : null,
-                ),
-              if (!_usingVlc && _media3 != null && _canSwitchToVlc)
-                Positioned(
-                  top: MediaQuery.of(context).padding.top + 4,
-                  right: 58,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    child: IconButton(
-                      tooltip: 'Switch to VLC compatibility player',
-                      onPressed: () => unawaited(
-                        _switchToVlc('User selected VLC compatibility player'),
-                      ),
-                      icon: const Icon(
-                        Icons.switch_video,
-                        color: _movieBoxCyan,
-                      ),
-                    ),
-                  ),
-                ),
-              if (!_usingVlc && _media3 != null)
-                Positioned(
-                  top: MediaQuery.of(context).padding.top + 4,
-                  right: 10,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    child: IconButton(
-                      tooltip: 'Audio language',
-                      onPressed: _showMedia3AudioTracks,
-                      icon: const Icon(Icons.audiotrack, color: _movieBoxCyan),
-                    ),
-                  ),
-                ),
-              if (!_usingVlc && _media3 != null)
-                Positioned(
-                  top: MediaQuery.of(context).padding.top + 4,
-                  left: 10,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      child: Text(
-                        _engineLabel,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }

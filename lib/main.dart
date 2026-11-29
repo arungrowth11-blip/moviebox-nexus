@@ -2805,124 +2805,130 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
       },
       child: Scaffold(
         body: SafeArea(
-        child: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: const BoxDecoration(
-                color: _bg,
-                border: Border(bottom: BorderSide(color: Colors.white10)),
-              ),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    const Text(
-                      'MOVIEBOX ',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900,
-                        color: _red,
-                        letterSpacing: 1.5,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    _FButton(
-                      label: 'Search',
-                      icon: Icons.search,
-                      onTap: () => showDialog(
-                        context: context,
-                        builder: (_) => SearchModal(
-                          engine: engine,
-                          onShowDetails: _openDetails,
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: const BoxDecoration(
+                  color: _bg,
+                  border: Border(bottom: BorderSide(color: Colors.white10)),
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      const Text(
+                        'MOVIEBOX ',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: _red,
+                          letterSpacing: 1.5,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    _FButton(label: 'Sync', icon: Icons.refresh, onTap: _sync),
-                    const SizedBox(width: 8),
-                    _FButton(
-                      label: 'QR',
-                      icon: Icons.qr_code_2,
-                      onTap: () => showDialog(
-                        context: context,
-                        builder: (_) => AlertDialog(
-                          backgroundColor: _panel,
-                          title: const Text('Scan Remote'),
-                          content: remoteUrl.isNotEmpty
-                              ? QrImageView(
-                                  data: remoteUrl,
-                                  size: 200,
-                                  backgroundColor: Colors.white,
-                                )
-                              : const Text('Starting...'),
+                      const SizedBox(width: 12),
+                      _FButton(
+                        label: 'Search',
+                        icon: Icons.search,
+                        onTap: () => showDialog(
+                          context: context,
+                          builder: (_) => SearchModal(
+                            engine: engine,
+                            onShowDetails: _openDetails,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      _FButton(label: 'Sync', icon: Icons.refresh, onTap: _sync),
+                      const SizedBox(width: 8),
+                      _FButton(
+                        label: 'QR',
+                        icon: Icons.qr_code_2,
+                        onTap: () => showDialog(
+                          context: context,
+                          builder: (_) => AlertDialog(
+                            backgroundColor: _panel,
+                            title: const Text('Scan Remote'),
+                            content: remoteUrl.isNotEmpty
+                                ? QrImageView(
+                                    data: remoteUrl,
+                                    size: 200,
+                                    backgroundColor: Colors.white,
+                                  )
+                                : const Text('Starting...'),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  if (constraints.maxWidth >= 360) {
-                    return Row(
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    if (constraints.maxWidth >= 360) {
+                      return Row(
+                        children: [
+                          NavigationRail(
+                            minWidth: 76,
+                            backgroundColor: _panel,
+                            selectedIndex: tab,
+                            labelType: NavigationRailLabelType.all,
+                            onDestinationSelected: _selectTab,
+                            destinations: [
+                              for (var i = 0; i < tabs.length; i++)
+                                NavigationRailDestination(
+                                  icon: Icon(tabIcons[i], size: 20),
+                                  selectedIcon: Icon(
+                                    tabIcons[i],
+                                    size: 22,
+                                    color: _cyan,
+                                  ),
+                                  label: Text(
+                                    tabs[i],
+                                    style: const TextStyle(fontSize: 10),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const VerticalDivider(
+                            width: 1,
+                            color: Colors.white12,
+                          ),
+                          Expanded(child: _buildBody()),
+                        ],
+                      );
+                    }
+                    return Column(
                       children: [
-                        NavigationRail(
-                          minWidth: 76,
-                          backgroundColor: _panel,
-                          selectedIndex: tab,
-                          labelType: NavigationRailLabelType.all,
-                          onDestinationSelected: _selectTab,
-                          destinations: [
-                            for (var i = 0; i < tabs.length; i++)
-                              NavigationRailDestination(
-                                icon: Icon(tabIcons[i], size: 20),
-                                selectedIcon: Icon(
-                                  tabIcons[i],
-                                  size: 22,
-                                  color: _cyan,
+                        SizedBox(
+                          height: 52,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              for (var i = 0; i < tabs.length; i++)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: _FButton(
+                                    label: tabs[i],
+                                    active: tab == i,
+                                    onTap: () => _selectTab(i),
+                                  ),
                                 ),
-                                label: Text(
-                                  tabs[i],
-                                  style: const TextStyle(fontSize: 10),
-                                ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
-                        const VerticalDivider(width: 1, color: Colors.white12),
                         Expanded(child: _buildBody()),
                       ],
                     );
-                  }
-                  return Column(
-                    children: [
-                      SizedBox(
-                        height: 52,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          children: [
-                            for (var i = 0; i < tabs.length; i++)
-                              Padding(
-                                padding: const EdgeInsets.only(left: 8),
-                                child: _FButton(
-                                  label: tabs[i],
-                                  active: tab == i,
-                                  onTap: () => _selectTab(i),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      Expanded(child: _buildBody()),
-                    ],
-                  );
-                },
+                  },
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
       ),
       ),
     );

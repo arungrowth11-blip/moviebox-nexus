@@ -63,28 +63,30 @@ void main() {
       );
     });
 
-    test('sanitized report validator rejects private source and device data', () {
-      const forbiddenValues = <String>[
-        'Magnet:?xt=urn:btih:0123456789012345678901234567890123456789',
-        'HTTPS://private.example/video.m3u8',
-        'UDP://tracker.example:6969/announce',
-        'token=private-value',
-        'Authorization: Bearer private-value',
-        '/data/user/0/com.moviebox.nexus/files/private.json',
-        '/storage/emulated/0/Download/private.mkv',
-        '2001:db8:85a3::8a2e:370:7334',
-      ];
+    test(
+      'sanitized report validator rejects private source and device data',
+      () {
+        const forbiddenValues = <String>[
+          'Magnet:?xt=urn:btih:0123456789012345678901234567890123456789',
+          'HTTPS://private.example/video.m3u8',
+          'UDP://tracker.example:6969/announce',
+          'token=private-value',
+          'Authorization: Bearer private-value',
+          '/data/user/0/com.moviebox.nexus/files/private.json',
+          '/storage/emulated/0/Download/private.mkv',
+          '2001:db8:85a3::8a2e:370:7334',
+        ];
 
-      for (final value in forbiddenValues) {
-        final report =
-            '{"schemaVersion":1,"message":${jsonEncode(value)}}';
-        expect(
-          () => GitHubDiagnosticsUploader.validateSanitizedReport(report),
-          throwsA(isA<StateError>()),
-          reason: value,
-        );
-      }
-    });
+        for (final value in forbiddenValues) {
+          final report = '{"schemaVersion":1,"message":${jsonEncode(value)}}';
+          expect(
+            () => GitHubDiagnosticsUploader.validateSanitizedReport(report),
+            throwsA(isA<StateError>()),
+            reason: value,
+          );
+        }
+      },
+    );
 
     test('sanitized report validator rejects unsupported schemas', () {
       expect(
