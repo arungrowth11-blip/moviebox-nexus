@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:moviebox_nexus/src/addons/stremio_manifest.dart';
 import 'package:path_provider/path_provider.dart';
@@ -17,6 +18,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'player_screen.dart';
 import 'src/platform/tv_tab_back_stack.dart';
 import 'src/catalog/india_catalog_policy.dart';
+import 'src/iptv/playlist_security.dart';
+
+const FlutterSecureStorage _liveTvCredentialStorage = FlutterSecureStorage();
 
 const _bg = Color(0xFF0A0B10);
 const _panel = Color(0xFF141724);
@@ -72,26 +76,35 @@ class UserPlaylistSource {
     required this.id,
     required this.name,
     this.url = '',
+    this.secureUrlKey = '',
     this.localPath = '',
     this.enabled = true,
   });
   final String id;
   final String name;
   final String url;
+  final String secureUrlKey;
   final String localPath;
   final bool enabled;
   bool get isImportedFile => localPath.isNotEmpty;
-  UserPlaylistSource copyWith({bool? enabled}) => UserPlaylistSource(
+  UserPlaylistSource copyWith({
+    bool? enabled,
+    String? url,
+    String? secureUrlKey,
+  }) => UserPlaylistSource(
     id: id,
     name: name,
-    url: url,
+    url: url ?? this.url,
+    secureUrlKey: secureUrlKey ?? this.secureUrlKey,
     localPath: localPath,
     enabled: enabled ?? this.enabled,
   );
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     'name': name,
-    'url': url,
+    // Credential-bearing playlist URLs are never written to preferences.
+    'url': secureUrlKey.isEmpty ? url : '',
+    'secureUrlKey': secureUrlKey,
     'localPath': localPath,
     'enabled': enabled,
   };
@@ -100,6 +113,7 @@ class UserPlaylistSource {
         id: (json['id'] ?? '').toString(),
         name: (json['name'] ?? 'My playlist').toString(),
         url: (json['url'] ?? '').toString(),
+        secureUrlKey: (json['secureUrlKey'] ?? '').toString(),
         localPath: (json['localPath'] ?? '').toString(),
         enabled: json['enabled'] != false,
       );
@@ -1664,8 +1678,11 @@ class CatalogEngine {
       enabled.map((source) async {
         try {
           String body;
-          if (source.url.isNotEmpty) {
-            final uri = Uri.tryParse(source.url);
+          final remoteUrl = source.secureUrlKey.isNotEmpty
+              ? await _liveTvCredentialStorage.read(key: source.secureUrlKey) ?? ''
+              : source.url;
+          if (remoteUrl.isNotEmpty) {
+            final uri = Uri.tryParse(remoteUrl);
             if (uri == null ||
                 !uri.hasAuthority ||
                 !{'http', 'https'}.contains(uri.scheme) ||
@@ -1707,7 +1724,9 @@ class CatalogEngine {
               )
               .toList(growable: false);
         } catch (error) {
-          debugPrint('MovieBox custom playlist ${source.name} failed: $error');
+          // Do not print provider URLs or authentication errors; playlist URLs
+          // may contain account credentials or subscription tokens.
+          debugPrint('MovieBox custom playlist ${source.name} failed.');
           return <Map<String, String>>[];
         }
       }),
@@ -2274,6 +2293,32 @@ class _RootShellState extends State<RootShell> {
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
+    final savedPlaylists = p.getStringList('live_tv_playlists') ?? <String>[];
+    final loadedPlaylists = <UserPlaylistSource>[];
+    var migratedPlaylistUrls = false;
+    for (final item in savedPlaylists) {
+      try {
+        final decoded = jsonDecode(item);
+        if (decoded is! Map) continue;
+        var source = UserPlaylistSource.fromJson(
+          Map<String, dynamic>.from(decoded),
+        );
+        if (source.id.isEmpty) continue;
+        if (source.url.isNotEmpty &&
+            source.secureUrlKey.isEmpty &&
+            source.localPath.isEmpty) {
+          final key = 'moviebox_live_tv_playlist_${source.id}';
+          await _liveTvCredentialStorage.write(key: key, value: source.url);
+          source = source.copyWith(url: '', secureUrlKey: key);
+          migratedPlaylistUrls = true;
+        }
+        if (source.secureUrlKey.isNotEmpty || source.url.isNotEmpty || source.localPath.isNotEmpty) {
+          loadedPlaylists.add(source);
+        }
+      } catch (_) {
+        // Migrate each entry independently; preserve valid playlists.
+      }
+    }
     if (!mounted) return;
     setState(() {
       watchlist.addAll(p.getStringList('watchlist') ?? []);
@@ -2298,23 +2343,7 @@ class _RootShellState extends State<RootShell> {
         // Ignore malformed local resume cache; the app remains usable.
       }
 
-      final savedPlaylists = p.getStringList('live_tv_playlists') ?? <String>[];
-      for (final item in savedPlaylists) {
-        try {
-          final decoded = jsonDecode(item);
-          if (decoded is Map) {
-            final source = UserPlaylistSource.fromJson(
-              Map<String, dynamic>.from(decoded),
-            );
-            if (source.id.isNotEmpty &&
-                (source.url.isNotEmpty || source.localPath.isNotEmpty)) {
-              liveTvPlaylists.add(source);
-            }
-          }
-        } catch (_) {
-          // Ignore one damaged playlist record; preserve the rest.
-        }
-      }
+      liveTvPlaylists.addAll(loadedPlaylists);
       final cached = p.getStringList('managed_addons') ?? [];
       for (final item in cached) {
         try {
@@ -2328,6 +2357,12 @@ class _RootShellState extends State<RootShell> {
         }
       }
     });
+    if (migratedPlaylistUrls) {
+      await p.setStringList(
+        'live_tv_playlists',
+        liveTvPlaylists.map((source) => jsonEncode(source.toJson())).toList(),
+      );
+    }
   }
 
   Future<void> _save() async {
@@ -2412,10 +2447,19 @@ class _RootShellState extends State<RootShell> {
         'Valid HTTP/HTTPS M3U playlist URL enter karein.',
       );
     }
-    if (liveTvPlaylists.any(
-      (source) => source.url.isNotEmpty && source.url == uri.toString(),
-    )) {
-      throw const FormatException('Ye playlist pehle se add hai.');
+    final containsCredentials = playlistUriContainsCredentials(uri);
+    if (containsCredentials && uri.scheme != 'https') {
+      throw const FormatException(
+        'Credentials wale paid-provider playlist ke liye HTTPS zaroori hai.',
+      );
+    }
+    for (final source in liveTvPlaylists) {
+      final existingUrl = source.secureUrlKey.isNotEmpty
+          ? await _liveTvCredentialStorage.read(key: source.secureUrlKey)
+          : source.url;
+      if (existingUrl == uri.toString()) {
+        throw const FormatException('Ye playlist pehle se add hai.');
+      }
     }
     final response = await http
         .get(
@@ -2437,14 +2481,28 @@ class _RootShellState extends State<RootShell> {
         'Readable M3U/M3U8 playlist ya URL-per-line text nahi mila.',
       );
     }
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    final secureKey = 'moviebox_live_tv_playlist_$id';
+    await _liveTvCredentialStorage.write(key: secureKey, value: uri.toString());
     final source = UserPlaylistSource(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      id: id,
       name: name.trim().isEmpty ? uri.host : name.trim(),
-      url: uri.toString(),
+      secureUrlKey: secureKey,
     );
-    if (!mounted) return;
+    if (!mounted) {
+      await _liveTvCredentialStorage.delete(key: secureKey);
+      return;
+    }
     setState(() => liveTvPlaylists.add(source));
-    await _save();
+    try {
+      await _save();
+    } catch (_) {
+      if (mounted) {
+        setState(() => liveTvPlaylists.removeWhere((item) => item.id == id));
+      }
+      await _liveTvCredentialStorage.delete(key: secureKey);
+      rethrow;
+    }
   }
 
   Future<void> _importLiveTvPlaylistFile(
@@ -2517,6 +2575,9 @@ class _RootShellState extends State<RootShell> {
   Future<void> _removeLiveTvPlaylist(UserPlaylistSource source) async {
     setState(() => liveTvPlaylists.removeWhere((item) => item.id == source.id));
     await _save();
+    if (source.secureUrlKey.isNotEmpty) {
+      await _liveTvCredentialStorage.delete(key: source.secureUrlKey);
+    }
     if (source.localPath.isNotEmpty) {
       try {
         final file = File(source.localPath);
@@ -4433,10 +4494,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     try {
       final probe = await widget.engine.probeLiveTvSources(candidates);
       final working = probe.working;
-      // Quarantine every failed alternate, not only when all feeds fail. This
-      // prevents a known-dead primary URL from being offered repeatedly.
-      await _health.quarantine(probe.failed);
-      if (working != null) {
+      // User playlists may contain credential-bearing stream URLs. Never copy
+      // those URLs into the persistent health registry.
+      await _health.quarantine(
+        probe.failed.where((item) => (item['userPlaylistId'] ?? '').isEmpty),
+      );
+      if (working != null && (working['userPlaylistId'] ?? '').isEmpty) {
         await _health.markHealthy(working['url'] ?? '');
       }
       if (!mounted) return;
