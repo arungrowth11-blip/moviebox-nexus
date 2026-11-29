@@ -34,6 +34,27 @@ void main() {
       );
     });
 
+    test('detects normalized credential keys and fragment tokens', () {
+      expect(
+        playlistUriContainsCredentials(
+          Uri.parse('https://provider.example/get.php?api-key=private'),
+        ),
+        isTrue,
+      );
+      expect(
+        playlistUriContainsCredentials(
+          Uri.parse('https://provider.example/playlist.m3u#access_token=private'),
+        ),
+        isTrue,
+      );
+      expect(
+        playlistUriContainsCredentials(
+          Uri.parse('https://provider.example/live/u/p/1.ts?refresh_token=private'),
+        ),
+        isTrue,
+      );
+    });
+
     test('does not flag a public country playlist', () {
       expect(
         playlistUriContainsCredentials(

@@ -7,17 +7,42 @@ bool playlistUriContainsCredentials(Uri uri) {
     'password',
     'pass',
     'token',
-    'access_token',
+    'accesstoken',
     'auth',
     'authorization',
-    'api_key',
     'apikey',
     'key',
+    'clientsecret',
+    'secret',
+    'refreshtoken',
+    'jwt',
+    'bearer',
+    'session',
+    'sessionid',
+    'subscription',
+    'subscriptionkey',
+    'signature',
+    'sig',
+    'hmac',
   };
+  String normalizeKey(String key) =>
+      key.toLowerCase().replaceAll(RegExp(r'[-_]'), '');
   if (uri.queryParameters.keys.any(
-    (key) => credentialKeys.contains(key.toLowerCase()),
+    (key) => credentialKeys.contains(normalizeKey(key)),
   )) {
     return true;
+  }
+  final fragment = uri.fragment;
+  if (fragment.contains('=')) {
+    try {
+      if (Uri.splitQueryString(fragment)
+          .keys
+          .any((key) => credentialKeys.contains(normalizeKey(key)))) {
+        return true;
+      }
+    } catch (_) {
+      // Ignore non-query fragments; query and user-info checks still apply.
+    }
   }
   final segments = uri.pathSegments.map((part) => part.toLowerCase()).toList();
   for (final route in const <String>['live', 'movie', 'series']) {

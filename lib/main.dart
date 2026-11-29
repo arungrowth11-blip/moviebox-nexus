@@ -2380,6 +2380,23 @@ class _RootShellState extends State<RootShell> {
             continue;
           }
         }
+        if (source.localPath.isNotEmpty) {
+          final support = await getApplicationSupportDirectory();
+          final allowedRoot = Directory(
+            support.path + Platform.pathSeparator + 'user_playlists',
+          ).absolute.path + Platform.pathSeparator;
+          final importedFile = File(source.localPath).absolute;
+          if (!importedFile.path.startsWith(allowedRoot) ||
+              !await importedFile.exists()) {
+            continue;
+          }
+          final contents = await importedFile.readAsString();
+          if (contents.length > 15 * 1024 * 1024 ||
+              playlistTextContainsCredentials(contents)) {
+            await importedFile.delete();
+            continue;
+          }
+        }
         if (source.secureUrlKey.isNotEmpty || source.localPath.isNotEmpty) {
           loadedPlaylists.add(source);
         }
