@@ -213,51 +213,51 @@ void main() {
   test(
     'does not expose addon stream URLs without explicit CC0/Public Domain metadata',
     () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    server.listen((request) async {
-      if (request.uri.path == '/manifest.json') {
-        await sendJson(request.response, qaManifest());
-      } else if (request.uri.path == '/stream/movie/$id.json') {
-        await sendJson(request.response, {
-          'streams': [
-            {
-              'title': 'Unverified direct link',
-              'url': 'https://mirror.example/private.m3u8',
-            },
-            {
-              'title': 'Unverified magnet',
-              'infoHash': '0123456789012345678901234567890123456789',
-            },
-            {
-              'title': 'Declared open media',
-              'url': 'https://archive.example/public-domain.mp4',
-              'license': 'CC0 1.0',
-            },
-          ],
-        });
-      } else {
-        await sendJson(
-          request.response,
-          {'error': 'unexpected'},
-          status: HttpStatus.notFound,
-        );
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        if (request.uri.path == '/manifest.json') {
+          await sendJson(request.response, qaManifest());
+        } else if (request.uri.path == '/stream/movie/$id.json') {
+          await sendJson(request.response, {
+            'streams': [
+              {
+                'title': 'Unverified direct link',
+                'url': 'https://mirror.example/private.m3u8',
+              },
+              {
+                'title': 'Unverified magnet',
+                'infoHash': '0123456789012345678901234567890123456789',
+              },
+              {
+                'title': 'Declared open media',
+                'url': 'https://archive.example/public-domain.mp4',
+                'license': 'CC0 1.0',
+              },
+            ],
+          });
+        } else {
+          await sendJson(
+            request.response,
+            {'error': 'unexpected'},
+            status: HttpStatus.notFound,
+          );
+        }
+      });
+      final engine = app.CatalogEngine();
+      final addon = app.ManagedAddon(
+        name: 'Rights test addon',
+        manifestUrl: 'http://127.0.0.1:${server.port}/manifest.json',
+        baseUrl: 'http://127.0.0.1:${server.port}',
+      );
+      try {
+        final streams = await engine.resolveStreams('movie', id, [addon]);
+        expect(streams, hasLength(1));
+        expect(streams.single.title, 'Declared open media');
+        expect(streams.single.rightsLabel, 'CC0 1.0');
+      } finally {
+        engine.close();
+        await server.close(force: true);
       }
-    });
-    final engine = app.CatalogEngine();
-    final addon = app.ManagedAddon(
-      name: 'Rights test addon',
-      manifestUrl: 'http://127.0.0.1:${server.port}/manifest.json',
-      baseUrl: 'http://127.0.0.1:${server.port}',
-    );
-    try {
-      final streams = await engine.resolveStreams('movie', id, [addon]);
-      expect(streams, hasLength(1));
-      expect(streams.single.title, 'Declared open media');
-      expect(streams.single.rightsLabel, 'CC0 1.0');
-    } finally {
-      engine.close();
-      await server.close(force: true);
-    }
     },
   );
 
