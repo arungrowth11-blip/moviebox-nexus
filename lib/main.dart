@@ -2904,7 +2904,7 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
                           context: context,
                           builder: (_) => SearchModal(
                             engine: engine,
-                            addons: widget.addons,
+                            addons: managedAddons,
                             onShowDetails: _openDetails,
                           ),
                         ),
