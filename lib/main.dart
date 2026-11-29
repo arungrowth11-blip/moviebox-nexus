@@ -162,10 +162,7 @@ class LiveTvHealthRegistry {
     return true;
   }
 
-  List<Map<String, String>> dueForRecheck({
-    DateTime? now,
-    int limit = 6,
-  }) {
+  List<Map<String, String>> dueForRecheck({DateTime? now, int limit = 6}) {
     final current = now ?? DateTime.now();
     final due =
         _entries.values
@@ -1732,8 +1729,9 @@ class CatalogEngine {
             if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
               return <Map<String, String>>[];
             }
-            final response = await http.Response.fromStream(streamed)
-                .timeout(const Duration(seconds: 12));
+            final response = await http.Response.fromStream(
+              streamed,
+            ).timeout(const Duration(seconds: 12));
             if (response.statusCode != 200 ||
                 response.bodyBytes.length > 15 * 1024 * 1024) {
               return <Map<String, String>>[];
@@ -2353,8 +2351,7 @@ class _RootShellState extends State<RootShell> {
                 : 'moviebox_live_tv_playlist_${source.id}';
             try {
               await _liveTvCredentialStorage.write(key: key, value: rawUrl);
-              final storedUrl =
-                  await _liveTvCredentialStorage.read(key: key);
+              final storedUrl = await _liveTvCredentialStorage.read(key: key);
               if (storedUrl != rawUrl) {
                 await _liveTvCredentialStorage.delete(key: key);
                 continue;
@@ -2554,8 +2551,9 @@ class _RootShellState extends State<RootShell> {
       final streamed = await client
           .send(request)
           .timeout(const Duration(seconds: 15));
-      response = await http.Response.fromStream(streamed)
-          .timeout(const Duration(seconds: 15));
+      response = await http.Response.fromStream(
+        streamed,
+      ).timeout(const Duration(seconds: 15));
     } catch (_) {
       throw const FormatException(
         'Provider playlist connection failed. Check the provider URL and account.',
