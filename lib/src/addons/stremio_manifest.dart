@@ -162,7 +162,10 @@ class StremioAddonManifest {
         final rawExtra = catalog['extra'];
         if (rawExtra is List) {
           for (final item in rawExtra.whereType<Map>()) {
-            final extraName = (item['name'] ?? '').toString().trim().toLowerCase();
+            final extraName = (item['name'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
             if (extraName.isNotEmpty) extraSupported.add(extraName);
           }
         }
@@ -223,7 +226,9 @@ class StremioAddonManifest {
     final value = base.toString();
     final markerIndex = value.lastIndexOf(marker);
     if (markerIndex < 0) {
-      throw StateError('Could not construct the declared catalog search route.');
+      throw StateError(
+        'Could not construct the declared catalog search route.',
+      );
     }
     final encodedExtra = 'search=${Uri.encodeComponent(query)}';
     return Uri.parse(

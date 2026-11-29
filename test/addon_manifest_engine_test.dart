@@ -439,5 +439,4 @@ void main() {
       expect(uri.queryParameters['token'], 'private-config');
     },
   );
-
 }

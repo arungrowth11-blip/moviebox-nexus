@@ -1068,7 +1068,9 @@ class CatalogEngine {
       globalRequests.add(() async {
         try {
           final response = await _client
-              .get(Uri.parse('$_cinemeta/catalog/$type/top/search=$encoded.json'))
+              .get(
+                Uri.parse('$_cinemeta/catalog/$type/top/search=$encoded.json'),
+              )
               .timeout(const Duration(seconds: 6));
           if (response.statusCode != 200) return <Meta>[];
           final metas = (jsonDecode(response.body) as Map)['metas'];
@@ -1093,7 +1095,8 @@ class CatalogEngine {
     for (final catalogs in catalogLists) {
       for (final catalog in catalogs) {
         if (!catalog.extraSupported.contains('search')) continue;
-        final key = '${catalog.manifestUrl}|${catalog.id}|${catalog.catalogName}';
+        final key =
+            '${catalog.manifestUrl}|${catalog.id}|${catalog.catalogName}';
         if (seenCatalogs.add(key)) searchable.add(catalog);
       }
     }
@@ -1128,7 +1131,10 @@ class CatalogEngine {
     final provider = await Future.wait(addonRequests);
     final merged = <Meta>[];
     final seenMeta = <String>{};
-    for (final item in [...global.expand((items) => items), ...provider.expand((items) => items)]) {
+    for (final item in [
+      ...global.expand((items) => items),
+      ...provider.expand((items) => items),
+    ]) {
       final key = '${item.type}|${item.id}';
       if (item.id.isNotEmpty && seenMeta.add(key)) merged.add(item);
     }
@@ -5278,7 +5284,7 @@ class _HubScreenState extends State<HubScreen> {
               );
             },
           ),
-        )
+        ),
       ],
     );
   }
@@ -6053,10 +6059,7 @@ class _SearchModalState extends State<SearchModal> {
     if (_ctrl.text.trim().isEmpty) return;
     setState(() => _searching = true);
 
-    final items = await widget.engine.search(
-      _ctrl.text,
-      addons: widget.addons,
-    );
+    final items = await widget.engine.search(_ctrl.text, addons: widget.addons);
 
     if (!mounted) return;
     setState(() {
