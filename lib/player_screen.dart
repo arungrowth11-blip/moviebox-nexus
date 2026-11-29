@@ -687,6 +687,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_disposed || !mounted || generation != _media3Generation) return;
 
     final previous = _media3;
+    _media3ControlsVisibilitySubscription?.cancel();
+    _media3ControlsVisibilitySubscription = null;
+    _remoteControlsHideTimer?.cancel();
     _media3 = null;
     if (mounted) setState(() {});
     if (previous != null) {
@@ -1244,6 +1247,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
 
     final oldMedia3 = _media3;
+    _media3ControlsVisibilitySubscription?.cancel();
+    _media3ControlsVisibilitySubscription = null;
+    _remoteControlsHideTimer?.cancel();
     _media3 = null;
     if (oldMedia3 != null) {
       try {
@@ -1337,6 +1343,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         _loading = false;
         _error = null;
       });
+      _showRemotePlayerControls();
     }
 
     if (value.hasError) {
@@ -1750,6 +1757,16 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
+  void _handlePlayerBack() {
+    _remoteControlsHideTimer?.cancel();
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+    } else {
+      unawaited(navigator.maybePop());
+    }
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
@@ -1759,13 +1776,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         key == LogicalKeyboardKey.browserBack ||
         key == LogicalKeyboardKey.backspace ||
         key == LogicalKeyboardKey.gameButtonB) {
-      _remoteControlsHideTimer?.cancel();
-      final navigator = Navigator.of(context);
-      if (navigator.canPop()) {
-        navigator.pop();
-      } else {
-        unawaited(navigator.maybePop());
-      }
+      _handlePlayerBack();
       return KeyEventResult.handled;
     }
 
@@ -2387,8 +2398,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       focusNode: _focusNode,
       autofocus: true,
       onKeyEvent: _onKey,
-      child: Scaffold(
-        backgroundColor: Colors.black,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop) _handlePlayerBack();
+        },
+        child: Scaffold(
+          backgroundColor: Colors.black,
         body: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () {
@@ -2545,6 +2561,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             ],
           ),
         ),
+      ),
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moviebox_nexus/src/diagnostics/github_diagnostics_uploader.dart';
 
