@@ -46,6 +46,13 @@ const List<MapEntry<String, String>> liveTvPlaylistSources = [
     'https://dearbulut.github.io/iptv/playlists/online.m3u',
   ),
   // Curated free-to-air sources only; paid/encrypted services are excluded.
+  // Broadcaster-hosted no-sign-in free streams listed by Broadcast Atlas.
+  // Treat each entry as a candidate: the directory is independent, does not
+  // claim broadcaster affiliation/licensing, and live availability can change.
+  MapEntry(
+    'Broadcaster-hosted Free (Broadcast Atlas)',
+    'https://broadcastatlas.com/official.m3u',
+  ),
   MapEntry(
     'Curated Free TV',
     'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8',
