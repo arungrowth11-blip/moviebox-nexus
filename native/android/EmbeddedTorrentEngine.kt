@@ -1,7 +1,6 @@
 package com.moviebox.nexus
 
 import android.content.Context
-import android.util.Log
 import android.webkit.MimeTypeMap
 import com.frostwire.jlibtorrent.AlertListener
 import com.frostwire.jlibtorrent.Priority
@@ -254,7 +253,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                 TorrentCachePolicy.clearRoot(root, parent)
             }
             if (results.any { !it }) {
-                Log.w(TAG, "One or more stale torrent storage directories could not be fully removed.")
+                PlaybackSafeLog.warn(TAG, "One or more stale torrent storage directories could not be fully removed.")
             }
         }
     }
@@ -378,7 +377,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                     handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
                     handle.pause()
                 }.onFailure { error ->
-                    Log.w(TAG, "Could not pause torrent source while app is backgrounded", error)
+                    PlaybackSafeLog.warn(TAG, "Could not pause torrent source while app is backgrounded", error)
                 }
             }
         }
@@ -396,7 +395,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                     handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
                     handle.resume()
                 }.onFailure { error ->
-                    Log.w(TAG, "Could not resume torrent source after app foregrounded", error)
+                    PlaybackSafeLog.warn(TAG, "Could not resume torrent source after app foregrounded", error)
                 }
             }
         }
@@ -554,7 +553,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                             handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
                             handle.pause()
                         }.onFailure { error ->
-                            Log.w(TAG, "Could not keep torrent paused during startup", error)
+                            PlaybackSafeLog.warn(TAG, "Could not keep torrent paused during startup", error)
                         }
                     }
                     activeHandle = handle
@@ -588,7 +587,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                     val failure = "${error.javaClass.simpleName}: ${error.message ?: "No error message."}".take(512)
                     pending.error = failure
                     recordDiagnosticEvent("torrent_startup_failed", mapOf("error" to failure))
-                    Log.e(TAG, "Torrent startup failed for $hashHex: $failure", error)
+                    PlaybackSafeLog.error(TAG, "Torrent startup failed: $failure", error)
                 }
             } finally {
                 try {
@@ -605,7 +604,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                             TorrentCachePolicy.deleteStreamDirectory(saveDir, torrentCacheRoot)
                         }.getOrDefault(false)
                         if (!removed) {
-                            Log.w(TAG, "Could not remove failed torrent startup cache: " + saveDir.name)
+                            PlaybackSafeLog.warn(TAG, "Could not remove failed torrent startup cache.")
                         }
                     }
                 } finally {
@@ -681,9 +680,9 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                         runCatching {
                             addAdditionalSource(pending, manager, source)
                         }.onFailure { error ->
-                            Log.w(
+                            PlaybackSafeLog.warn(
                                 TAG,
-                                "Secondary torrent source ${source.infoHash.take(12)} was not admitted: ${error.message}"
+                                "Secondary torrent source was not admitted: ${error.javaClass.simpleName}: ${error.message}"
                             )
                         }
                     }
@@ -693,7 +692,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
             }
         } catch (error: Exception) {
             pending.aggregationFinished.countDown()
-            Log.w(TAG, "Could not start cross-swarm source discovery", error)
+            PlaybackSafeLog.warn(TAG, "Could not start cross-swarm source discovery", error)
             null
         }
     }
@@ -787,9 +786,9 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
         if (!identity.accepted) {
             val removed = removeCandidateHandleAndCache(manager, pending, hash, saveDir)
             if (!removed) {
-                Log.w(TAG, "Rejected source retained for safe deferred cleanup: $hash")
+                PlaybackSafeLog.warn(TAG, "Rejected source retained for safe deferred cleanup.")
             }
-            Log.i(TAG, "Cross-swarm source rejected: $hash (${identity.reason})")
+            PlaybackSafeLog.info(TAG, "Cross-swarm source rejected: ${identity.reason}")
             return
         }
         if (pending.cancelled || activePending !== pending) {
@@ -810,9 +809,9 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                 handle.pause()
             }
         }
-        Log.i(
+        PlaybackSafeLog.info(
             TAG,
-            "Cross-swarm source admitted: $hash kind=${identity.kind} " +
+            "Cross-swarm source admitted kind=${identity.kind} " +
                 "verified=${identity.verifiedStart}-${identity.verifiedEndExclusive} " +
                 "chunk=${identity.canonicalChunkBytes}"
         )
@@ -1062,13 +1061,13 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
         val readersSettled = waitForHttpReadersToClose(pending)
         val managerForCleanup = session
         if (!startupSettled || !aggregationSettled || !readersSettled) {
-            Log.w(TAG, "Deferring torrent cleanup until workers settle: startupSettled=$startupSettled aggregationSettled=$aggregationSettled readersSettled=$readersSettled")
+            PlaybackSafeLog.warn(TAG, "Deferring torrent cleanup until workers settle: startupSettled=$startupSettled aggregationSettled=$aggregationSettled readersSettled=$readersSettled")
             deferTorrentCleanup(managerForCleanup, pending, oldHandle)
             return
         }
 
         if (!removeTorrentAndCache(managerForCleanup, pending, oldHandle)) {
-            Log.w(TAG, "Torrent cleanup did not complete; retrying asynchronously.")
+            PlaybackSafeLog.warn(TAG, "Torrent cleanup did not complete; retrying asynchronously.")
             deferTorrentCleanup(managerForCleanup, pending, oldHandle)
             return
         }
@@ -1086,7 +1085,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
             runCatching { old.removeListener(diskReadAlertListener) }
             val stopSession = {
                 runCatching { old.stop() }
-                    .onFailure { error -> Log.w(TAG, "Torrent session shutdown failed: ${error.message}") }
+                    .onFailure { error -> PlaybackSafeLog.warn(TAG, "Torrent session shutdown failed: ${error.message}") }
             }
             if (deferredCleanupHashes.isNotEmpty()) {
                 // The single-thread cleanup executor runs this only after queued stream
@@ -1139,7 +1138,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                         pending.activeReaders.decrementAndGet()
                         activeHttpSockets.remove(socket)
                         runCatching { socket.close() }
-                        Log.w(TAG, "Could not schedule torrent HTTP reader", error)
+                        PlaybackSafeLog.warn(TAG, "Could not schedule torrent HTTP reader", error)
                     }
                 } catch (_: Exception) {
                     // Closing the server socket is the normal way to leave this loop.
@@ -1183,7 +1182,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
             val cleanup = TorrentCleanupOrder(
                 removeNativeHandles = removeHandles@ {
                     if (manager == null) {
-                        Log.w(TAG, "Cannot confirm torrent handle removal without a live session.")
+                        PlaybackSafeLog.warn(TAG, "Cannot confirm torrent handle removal without a live session.")
                         false
                     } else {
                         val hashes = pending.sourceInfoHashes.toSet()
@@ -1193,12 +1192,12 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                                     .getOrDefault(false)
                             }
                         }.getOrElse { error ->
-                            Log.w(TAG, "Could not inspect stopped torrent handles: ${error.message}")
+                            PlaybackSafeLog.warn(TAG, "Could not inspect stopped torrent handles: ${error.message}")
                             return@removeHandles false
                         }
                         matchingHandles.forEach { handle ->
                             if (runCatching { manager.remove(handle) }.isFailure) {
-                                Log.w(TAG, "Native torrent handle removal failed.")
+                                PlaybackSafeLog.warn(TAG, "Native torrent handle removal failed.")
                                 return@removeHandles false
                             }
                         }
@@ -1209,7 +1208,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                             }
                         }.getOrElse { true }
                         if (handleRemains) {
-                            Log.w(TAG, "One or more torrent handles remain after stop.")
+                            PlaybackSafeLog.warn(TAG, "One or more torrent handles remain after stop.")
                             false
                         } else {
                             true
@@ -1222,7 +1221,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                         val removed = runCatching {
                             TorrentCachePolicy.deleteStreamDirectory(directory, torrentCacheRoot)
                         }.onFailure { error ->
-                            Log.w(TAG, "Stopped torrent cache deletion failed: ${error.message}")
+                            PlaybackSafeLog.warn(TAG, "Stopped torrent cache deletion failed: ${error.message}")
                         }.getOrDefault(false)
                         allCachesRemoved = removed && allCachesRemoved
                     }
@@ -1231,9 +1230,9 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
             )
             val cleaned = cleanup.run()
             if (!cleaned) {
-                Log.w(TAG, "Multi-swarm cleanup did not complete; every source cache is retained for retry.")
+                PlaybackSafeLog.warn(TAG, "Multi-swarm cleanup did not complete; every source cache is retained for retry.")
             } else {
-                Log.i(TAG, "Removed ${pending.sourceStorageDirs.size} isolated torrent cache directories.")
+                PlaybackSafeLog.info(TAG, "Removed ${pending.sourceStorageDirs.size} isolated torrent cache directories.")
             }
             return cleaned
         }
@@ -1246,7 +1245,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                     runCatching { handle.infoHash() == oldHandle.infoHash() }.getOrDefault(false)
                 }
             }.getOrDefault(false)
-            if (!removed) Log.w(TAG, "Legacy torrent handle removal is not yet confirmed.")
+            if (!removed) PlaybackSafeLog.warn(TAG, "Legacy torrent handle removal is not yet confirmed.")
             return removed
         }
         return true
@@ -1281,7 +1280,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                 ).run()
                 cleaned = true
             } catch (error: Exception) {
-                Log.e(TAG, "Deferred torrent cleanup worker failed; cleanup remains blocked.", error)
+                PlaybackSafeLog.error(TAG, "Deferred torrent cleanup worker failed; cleanup remains blocked.", error)
             } finally {
                 if (cleaned) pending?.let { deferredCleanupHashes.remove(it.infoHash) }
             }
@@ -1354,7 +1353,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                 pending.lastHttpStatus = 0
                 pending.lastHttpError = ""
                 recordDiagnosticEvent("http_request", mapOf("method" to method, "range" to requestedRange))
-                Log.i(TAG, "HTTP request method=$method range=$requestedRange")
+                PlaybackSafeLog.info(TAG, "HTTP request method=$method range=$requestedRange")
 
                 if (path != "/stream/${pending.token}" || (method != "GET" && method != "HEAD")) {
                     writeSimpleResponse(client, 404, "Not Found")
@@ -1397,7 +1396,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                     pending.lastHttpStatus = 502
                     pending.lastHttpError = startupError
                     recordDiagnosticEvent("http_startup_failed", mapOf("httpStatus" to 502, "error" to startupError))
-                    Log.e(TAG, "Returning HTTP 502 for ${pending.infoHash}: $startupError")
+                    PlaybackSafeLog.error(TAG, "Returning HTTP 502: $startupError")
                     writeSimpleResponse(
                         client,
                         502,
@@ -1461,7 +1460,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                             "waitMs" to pending.lastPieceWaitMs
                         )
                     )
-                    Log.w(
+                    PlaybackSafeLog.warn(
                         TAG,
                         "Returning HTTP 503 before committing stream headers; " +
                             "range=$requestedRange timeoutMs=${HttpRangePolicy.FIRST_RESPONSE_PIECE_WAIT_MS}"
@@ -1578,7 +1577,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
 
                 val responseStatusCode = if (partial) 206 else 200
                 val status = if (partial) "206 Partial Content" else "200 OK"
-                Log.i(
+                PlaybackSafeLog.info(
                     TAG,
                     "HTTP response status=$status contentType=$contentType length=$contentLength " +
                         "fileSize=${target.fileSize} pieceLength=${target.pieceLength}"
@@ -1678,7 +1677,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                         pending.lastHttpError = ""
                     }
                     recordDiagnosticEvent("http_body_complete", mapOf("bytesSent" to bytesSent, "expectedBytes" to contentLength))
-                    Log.i(TAG, "HTTP response complete bytes=$bytesSent expected=$contentLength")
+                    PlaybackSafeLog.info(TAG, "HTTP response complete bytes=$bytesSent expected=$contentLength")
                 } finally {
                     sourceReaders.values.forEach { reader -> runCatching { reader.close() } }
                 }
@@ -1693,9 +1692,9 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                     "error" to pending.lastHttpError
                 ))
                 if (error is java.net.SocketException) {
-                    Log.w(TAG, "HTTP client disconnected/cancelled: ${error.message}")
+                    PlaybackSafeLog.warn(TAG, "HTTP client disconnected/cancelled: ${error.message}")
                 } else if (error is java.net.SocketTimeoutException && pending.lastHttpStatus in 200..206) {
-                    Log.e(
+                    PlaybackSafeLog.error(
                         TAG,
                         "HTTP body aborted after committed status=${pending.lastHttpStatus}; " +
                             "bodyBytesSent=${pending.lastRequestBytesSent}; " +
@@ -1703,7 +1702,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                         error
                     )
                 } else {
-                    Log.e(
+                    PlaybackSafeLog.error(
                         TAG,
                         "HTTP stream request failed: ${error.javaClass.simpleName}: ${error.message}",
                         error
@@ -2040,7 +2039,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
         if (!isRequestCancelled() && !pending.cancelled && activePending === pending) {
             pending.lastHttpError =
                 "Timed out waiting for verified piece/range=$pieceIndex at filePosition=$filePosition after ${pending.lastPieceWaitMs}ms."
-            Log.w(
+            PlaybackSafeLog.warn(
                 TAG,
                 "Timed out waiting for verified piece/range=$pieceIndex filePosition=$filePosition timeoutMs=$timeoutMs"
             )
