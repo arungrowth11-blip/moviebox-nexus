@@ -2,8 +2,17 @@
 bool playlistUriContainsCredentials(Uri uri) {
   if (uri.userInfo.isNotEmpty) return true;
   const credentialKeys = <String>{
-    'username', 'user', 'password', 'pass', 'token', 'access_token',
-    'auth', 'authorization', 'api_key', 'apikey', 'key',
+    'username',
+    'user',
+    'password',
+    'pass',
+    'token',
+    'access_token',
+    'auth',
+    'authorization',
+    'api_key',
+    'apikey',
+    'key',
   };
   if (uri.queryParameters.keys.any(
     (key) => credentialKeys.contains(key.toLowerCase()),
@@ -24,7 +33,8 @@ bool playlistUriTransportIsSecure(Uri uri) =>
 
 /// Detects credential-bearing HTTP(S) stream entries inside an M3U document.
 bool playlistTextContainsCredentials(String contents) {
-  for (final raw in contents.replaceFirst('\uFEFF', '').split(RegExp(r'\r?\n'))) {
+  for (final raw
+      in contents.replaceFirst('\uFEFF', '').split(RegExp(r'\r?\n'))) {
     final line = raw.trim();
     if (line.isEmpty || line.startsWith('#')) continue;
     final uri = Uri.tryParse(line);
@@ -32,7 +42,6 @@ bool playlistTextContainsCredentials(String contents) {
   }
   return false;
 }
-
 
 /// Detects manifest-level encryption/DRM declarations. This is an inspection
 /// guard only: it never extracts keys, fetches licences, or attempts decryption.

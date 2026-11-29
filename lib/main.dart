@@ -133,8 +133,8 @@ class LiveTvSourceProbeResult {
   const LiveTvSourceProbeResult({required this.working, required this.failed});
 }
 
-/// Persistent per-feed quarantine. Failed URLs are hidden temporarily, then
-/// actively re-probed after expiry; the registry survives app restarts.
+/// Session-local quarantine for failed feeds. Stream URLs can contain
+/// provider credentials, so health records are deliberately never persisted.
 class LiveTvHealthRegistry {
   static const String _storageKey = 'moviebox_live_tv_health_v1';
   static const int _maxEntries = 128;
@@ -142,39 +142,30 @@ class LiveTvHealthRegistry {
       <String, _LiveTvHealthEntry>{};
 
   Future<void> load() async {
+    _entries.clear();
+    // Remove the legacy cache, whose keys and channel payloads contained URLs.
     try {
       final preferences = await SharedPreferences.getInstance();
-      final raw = preferences.getString(_storageKey);
-      if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return;
-      _entries.clear();
-      for (final item in decoded.entries) {
-        final url = item.key.toString();
-        if (url.isEmpty || item.value is! Map) continue;
-        final record = Map<String, dynamic>.from(item.value as Map);
-        final untilMs = record['untilMs'];
-        final channelValue = record['channel'];
-        if (untilMs is! num || channelValue is! Map) continue;
-        final channel = <String, String>{
-          for (final field in channelValue.entries)
-            field.key.toString(): field.value.toString(),
-          'url': url,
-        };
-        _entries[url] = _LiveTvHealthEntry(
-          channel,
-          DateTime.fromMillisecondsSinceEpoch(untilMs.toInt()),
-        );
-      }
-      _trim();
+      await preferences.remove(_storageKey);
     } catch (_) {
-      _entries.clear();
+      // Health checks are optional; never block the Live TV screen.
     }
   }
 
-  bool isQuarantined(String url) => _entries.containsKey(url);
+  bool isQuarantined(String url) {
+    final entry = _entries[url];
+    if (entry == null) return false;
+    if (!entry.unhealthyUntil.isAfter(DateTime.now())) {
+      _entries.remove(url);
+      return false;
+    }
+    return true;
+  }
 
-  List<Map<String, String>> dueForRecheck({DateTime? now, int limit = 6}) {
+  List<Map<String, String>> dueForRecheck({
+    DateTime? now,
+    int limit = 6,
+  }) {
     final current = now ?? DateTime.now();
     final due =
         _entries.values
@@ -201,11 +192,11 @@ class LiveTvHealthRegistry {
       );
     }
     _trim();
-    await _persist();
+    await _purgeLegacyPersistence();
   }
 
   Future<void> markHealthy(String url) async {
-    if (_entries.remove(url) != null) await _persist();
+    if (_entries.remove(url) != null) await _purgeLegacyPersistence();
   }
 
   void _trim() {
@@ -219,20 +210,12 @@ class LiveTvHealthRegistry {
     }
   }
 
-  Future<void> _persist() async {
+  Future<void> _purgeLegacyPersistence() async {
     try {
       final preferences = await SharedPreferences.getInstance();
-      final payload = <String, dynamic>{
-        for (final entry in _entries.entries)
-          entry.key: <String, dynamic>{
-            'untilMs': entry.value.unhealthyUntil.millisecondsSinceEpoch,
-            'channel': entry.value.channel,
-          },
-      };
-      await preferences.setString(_storageKey, jsonEncode(payload));
+      await preferences.remove(_storageKey);
     } catch (_) {
-      // Health checks must never prevent Live TV playback if storage is full
-      // or temporarily unavailable.
+      // Never persist a URL just to retain a health-check optimization.
     }
   }
 }
@@ -1689,7 +1672,8 @@ class CatalogEngine {
         try {
           String body;
           final remoteUrl = source.secureUrlKey.isNotEmpty
-              ? await _liveTvCredentialStorage.read(key: source.secureUrlKey) ?? ''
+              ? await _liveTvCredentialStorage.read(key: source.secureUrlKey) ??
+                    ''
               : source.url;
           if (remoteUrl.isNotEmpty) {
             final uri = Uri.tryParse(remoteUrl);
@@ -1700,14 +1684,19 @@ class CatalogEngine {
                 !playlistUriTransportIsSecure(uri)) {
               return <Map<String, String>>[];
             }
-            final response = await _client
-                .get(
-                  uri,
-                  headers: const <String, String>{
-                    'User-Agent': 'MovieBoxNexus/1.2',
-                    'Accept': '*/*',
-                  },
-                )
+            final request = http.Request('GET', uri)
+              ..followRedirects = false
+              ..headers.addAll(const <String, String>{
+                'User-Agent': 'MovieBoxNexus/1.2',
+                'Accept': '*/*',
+              });
+            final streamed = await _client
+                .send(request)
+                .timeout(const Duration(seconds: 12));
+            if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+              return <Map<String, String>>[];
+            }
+            final response = await http.Response.fromStream(streamed)
                 .timeout(const Duration(seconds: 12));
             if (response.statusCode != 200 ||
                 response.bodyBytes.length > 15 * 1024 * 1024) {
@@ -2311,7 +2300,6 @@ class _RootShellState extends State<RootShell> {
     final p = await SharedPreferences.getInstance();
     final savedPlaylists = p.getStringList('live_tv_playlists') ?? <String>[];
     final loadedPlaylists = <UserPlaylistSource>[];
-    var migratedPlaylistUrls = false;
     for (final item in savedPlaylists) {
       try {
         final decoded = jsonDecode(item);
@@ -2320,20 +2308,67 @@ class _RootShellState extends State<RootShell> {
           Map<String, dynamic>.from(decoded),
         );
         if (source.id.isEmpty) continue;
-        if (source.url.isNotEmpty &&
-            source.secureUrlKey.isEmpty &&
-            source.localPath.isEmpty) {
-          final key = 'moviebox_live_tv_playlist_${source.id}';
-          await _liveTvCredentialStorage.write(key: key, value: source.url);
-          source = source.copyWith(url: '', secureUrlKey: key);
-          migratedPlaylistUrls = true;
+
+        if (source.url.isNotEmpty) {
+          final rawUrl = source.url;
+          if (source.localPath.isEmpty) {
+            final key = source.secureUrlKey.isNotEmpty
+                ? source.secureUrlKey
+                : 'moviebox_live_tv_playlist_${source.id}';
+            try {
+              await _liveTvCredentialStorage.write(key: key, value: rawUrl);
+              final storedUrl =
+                  await _liveTvCredentialStorage.read(key: key);
+              if (storedUrl != rawUrl) {
+                await _liveTvCredentialStorage.delete(key: key);
+                continue;
+              }
+              source = source.copyWith(url: '', secureUrlKey: key);
+            } catch (_) {
+              await _liveTvCredentialStorage.delete(key: key);
+              continue;
+            }
+          } else {
+            source = source.copyWith(url: '');
+          }
         }
-        if (source.secureUrlKey.isNotEmpty || source.url.isNotEmpty || source.localPath.isNotEmpty) {
+
+        if (source.url.isNotEmpty) continue;
+        if (source.secureUrlKey.isNotEmpty) {
+          final storedUrl = await _liveTvCredentialStorage.read(
+            key: source.secureUrlKey,
+          );
+          final storedUri = Uri.tryParse(storedUrl ?? '');
+          if (storedUri == null ||
+              !storedUri.hasAuthority ||
+              !{'http', 'https'}.contains(storedUri.scheme) ||
+              storedUri.host.isEmpty ||
+              !playlistUriTransportIsSecure(storedUri)) {
+            continue;
+          }
+        }
+        if (source.secureUrlKey.isNotEmpty || source.localPath.isNotEmpty) {
           loadedPlaylists.add(source);
         }
       } catch (_) {
-        // Migrate each entry independently; preserve valid playlists.
+        // Drop an entry if secure migration or validation fails.
       }
+    }
+
+    // Replace legacy records with URL-free metadata. If that write fails,
+    // remove the preference rather than leave a plaintext provider URL behind.
+    try {
+      await p.setStringList(
+        'live_tv_playlists',
+        loadedPlaylists.map((source) => jsonEncode(source.toJson())).toList(),
+      );
+    } catch (_) {
+      try {
+        await p.remove('live_tv_playlists');
+      } catch (_) {
+        // The in-memory list still fails closed if preferences are unavailable.
+      }
+      loadedPlaylists.clear();
     }
     if (!mounted) return;
     setState(() {
@@ -2373,12 +2408,6 @@ class _RootShellState extends State<RootShell> {
         }
       }
     });
-    if (migratedPlaylistUrls) {
-      await p.setStringList(
-        'live_tv_playlists',
-        liveTvPlaylists.map((source) => jsonEncode(source.toJson())).toList(),
-      );
-    }
   }
 
   Future<void> _save() async {
@@ -2478,20 +2507,25 @@ class _RootShellState extends State<RootShell> {
       }
     }
     late final http.Response response;
+    final client = http.Client();
     try {
-      response = await http
-          .get(
-            uri,
-            headers: const <String, String>{
-              'User-Agent': 'MovieBoxNexus/1.2',
-              'Accept': '*/*',
-            },
-          )
+      final request = http.Request('GET', uri)
+        ..followRedirects = false
+        ..headers.addAll(const <String, String>{
+          'User-Agent': 'MovieBoxNexus/1.2',
+          'Accept': '*/*',
+        });
+      final streamed = await client
+          .send(request)
+          .timeout(const Duration(seconds: 15));
+      response = await http.Response.fromStream(streamed)
           .timeout(const Duration(seconds: 15));
     } catch (_) {
       throw const FormatException(
         'Provider playlist connection failed. Check the provider URL and account.',
       );
+    } finally {
+      client.close();
     }
     if (response.statusCode != 200) {
       throw FormatException(
@@ -2510,7 +2544,24 @@ class _RootShellState extends State<RootShell> {
     }
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     final secureKey = 'moviebox_live_tv_playlist_$id';
-    await _liveTvCredentialStorage.write(key: secureKey, value: uri.toString());
+    try {
+      await _liveTvCredentialStorage.write(
+        key: secureKey,
+        value: uri.toString(),
+      );
+      final storedUrl = await _liveTvCredentialStorage.read(key: secureKey);
+      if (storedUrl != uri.toString()) {
+        await _liveTvCredentialStorage.delete(key: secureKey);
+        throw const FormatException(
+          'Secure local storage could not verify the provider playlist. Nothing was saved.',
+        );
+      }
+    } catch (_) {
+      await _liveTvCredentialStorage.delete(key: secureKey);
+      throw const FormatException(
+        'Secure local storage is unavailable. The provider playlist was not saved.',
+      );
+    }
     final source = UserPlaylistSource(
       id: id,
       name: name.trim().isEmpty ? uri.host : name.trim(),
@@ -4961,7 +5012,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                   style: TextStyle(
                                     color: isPlayable
                                         ? Colors.greenAccent
-                                        : (isUnavailable ? Colors.orangeAccent : _muted),
+                                        : (isUnavailable
+                                              ? Colors.orangeAccent
+                                              : _muted),
                                     fontSize: 10,
                                   ),
                                 ),
@@ -4980,8 +5033,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                     isPlayable
                                         ? Icons.play_circle_fill
                                         : (isUnavailable
-                                            ? Icons.warning_amber_rounded
-                                            : Icons.play_circle_outline),
+                                              ? Icons.warning_amber_rounded
+                                              : Icons.play_circle_outline),
                                     color: isPlayable
                                         ? Colors.greenAccent
                                         : (isUnavailable

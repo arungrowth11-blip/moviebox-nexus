@@ -65,9 +65,7 @@ void main() {
 
     test('allows clear HLS and unprotected DASH manifests', () {
       expect(
-        mediaManifestDeclaresProtection(
-          '#EXTM3U\n#EXTINF:6,\nsegment.ts\n',
-        ),
+        mediaManifestDeclaresProtection('#EXTM3U\n#EXTINF:6,\nsegment.ts\n'),
         isFalse,
       );
       expect(
@@ -80,9 +78,7 @@ void main() {
 
     test('does not classify an explicit HLS METHOD=NONE as encrypted', () {
       expect(
-        mediaManifestDeclaresProtection(
-          '#EXTM3U\n#EXT-X-KEY:METHOD=NONE\n',
-        ),
+        mediaManifestDeclaresProtection('#EXTM3U\n#EXT-X-KEY:METHOD=NONE\n'),
         isFalse,
       );
     });
