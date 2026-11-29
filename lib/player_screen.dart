@@ -1841,10 +1841,13 @@ class _PlayerScreenState extends State<PlayerScreen>
         switch (mediaCommand) {
           case TvRemotePlaybackCommand.toggle:
             unawaited(_toggleVlcPlayback());
+            break;
           case TvRemotePlaybackCommand.play:
             if (!isPlaying) unawaited(_vlc?.play() ?? Future<void>.value());
+            break;
           case TvRemotePlaybackCommand.pause:
             if (isPlaying) unawaited(_vlc?.pause() ?? Future<void>.value());
+            break;
         }
       } else {
         final controller = _media3;
@@ -1857,12 +1860,15 @@ class _PlayerScreenState extends State<PlayerScreen>
               } else {
                 unawaited(_playMedia3Native(controller, reason: 'TV media play/pause key'));
               }
+              break;
             case TvRemotePlaybackCommand.play:
               if (!isPlaying) {
                 unawaited(_playMedia3Native(controller, reason: 'TV media play key'));
               }
+              break;
             case TvRemotePlaybackCommand.pause:
               if (isPlaying) unawaited(controller.pause());
+              break;
           }
         }
       }
