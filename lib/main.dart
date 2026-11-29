@@ -1056,8 +1056,7 @@ class CatalogEngine {
     AddonCatalog catalog,
     String type,
   ) async {
-    if (!catalog.types.contains(type) ||
-        !{'movie', 'series'}.contains(type)) {
+    if (!catalog.types.contains(type) || !{'movie', 'series'}.contains(type)) {
       return <Meta>[];
     }
     final uri = StremioAddonManifest.resourceUri(
@@ -2862,7 +2861,11 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
                         ),
                       ),
                       const SizedBox(width: 8),
-                      _FButton(label: 'Sync', icon: Icons.refresh, onTap: _sync),
+                      _FButton(
+                        label: 'Sync',
+                        icon: Icons.refresh,
+                        onTap: _sync,
+                      ),
                       const SizedBox(width: 8),
                       _FButton(
                         label: 'QR',
@@ -3282,7 +3285,8 @@ class _HomeScreenState extends State<HomeScreen> {
           addonName: catalog.addonName,
           catalogName: catalog.catalogName,
           manifestUrl: catalog.manifestUrl,
-        )) continue;
+        ))
+          continue;
         final key =
             '${catalog.manifestUrl}|${catalog.id}|${catalog.catalogName}';
         final current = unique.putIfAbsent(key, () => catalog);
@@ -4853,7 +4857,9 @@ class _HubScreenState extends State<HubScreen> {
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Indian Cinema setup page unavailable.')),
+          const SnackBar(
+            content: Text('Indian Cinema setup page unavailable.'),
+          ),
         );
       }
     } catch (error) {
@@ -4911,7 +4917,9 @@ class _HubScreenState extends State<HubScreen> {
                               alpha: 0.10,
                             ),
                             side: BorderSide(
-                              color: Colors.orangeAccent.withValues(alpha: 0.25),
+                              color: Colors.orangeAccent.withValues(
+                                alpha: 0.25,
+                              ),
                             ),
                           ),
                       ],
@@ -5150,65 +5158,65 @@ class _HubScreenState extends State<HubScreen> {
         _buildIndiaRestrictionPanel(),
         Expanded(
           child: GridView.builder(
-      padding: const EdgeInsets.all(20),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 320,
-        mainAxisExtent: 140,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
-      ),
-      itemCount: _catalogs.length,
-      itemBuilder: (_, i) {
-        final catalog = _catalogs[i];
-        final types = [
-          if (catalog.types.contains('movie')) 'Movies',
-          if (catalog.types.contains('series')) 'Series',
-        ].join(' & ');
-        return _Card(
-          borderColor: _cyan.withValues(alpha: 0.42),
-          onTap: () => _openCatalog(catalog),
-          child: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [_cyan.withValues(alpha: 0.12), _panel],
-              ),
-            ),
             padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  catalog.catalogName.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: _cyan,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 19,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '${catalog.addonName} • $types',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: _muted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 320,
+              mainAxisExtent: 140,
+              crossAxisSpacing: 16,
+              mainAxisSpacing: 16,
             ),
+            itemCount: _catalogs.length,
+            itemBuilder: (_, i) {
+              final catalog = _catalogs[i];
+              final types = [
+                if (catalog.types.contains('movie')) 'Movies',
+                if (catalog.types.contains('series')) 'Series',
+              ].join(' & ');
+              return _Card(
+                borderColor: _cyan.withValues(alpha: 0.42),
+                onTap: () => _openCatalog(catalog),
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [_cyan.withValues(alpha: 0.12), _panel],
+                    ),
+                  ),
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        catalog.catalogName.toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _cyan,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 19,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${catalog.addonName} • $types',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _muted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
-        );
-      },
-          ),
-        ),
+        )
       ],
     );
   }

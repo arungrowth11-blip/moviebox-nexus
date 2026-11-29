@@ -1390,6 +1390,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               caseSensitive: false,
             ).hasMatch(value);
       }
+
       final hindi = entries.where((entry) => isHindi(entry.value)).toList();
       final english = entries.where((entry) => isEnglish(entry.value)).toList();
       final preferred = hindi.isNotEmpty
@@ -2520,7 +2521,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                       child: IconButton(
                         tooltip: 'Switch to VLC compatibility player',
                         onPressed: () => unawaited(
-                          _switchToVlc('User selected VLC compatibility player'),
+                          _switchToVlc(
+                            'User selected VLC compatibility player',
+                          ),
                         ),
                         icon: const Icon(
                           Icons.switch_video,
@@ -2541,7 +2544,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                       child: IconButton(
                         tooltip: 'Audio language',
                         onPressed: _showMedia3AudioTracks,
-                        icon: const Icon(Icons.audiotrack, color: _movieBoxCyan),
+                        icon: const Icon(
+                          Icons.audiotrack,
+                          color: _movieBoxCyan,
+                        ),
                       ),
                     ),
                   ),
