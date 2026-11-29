@@ -49,6 +49,25 @@ class SanitizerTests(unittest.TestCase):
         self.assertIn("<redacted-infohash>", safe)
         self.assertIn("<redacted-ip>", safe)
 
+    def test_redacts_account_keys_bearer_tokens_and_jwts(self) -> None:
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue"
+        raw = (
+            "username=private-user pass=private-pass sig=private-signature "
+            "hmac=private-hmac sessionid=private-session "
+            "subscription=private-subscription Bearer private-bearer-token " + jwt
+        )
+        safe = sanitize_line(raw)
+        for secret in (
+            "private-user",
+            "private-pass",
+            "private-signature",
+            "private-hmac",
+            "private-session",
+            "private-subscription",
+            "private-bearer-token",
+            jwt,
+        ):
+            self.assertNotIn(secret, safe)
     def test_stack_frames_are_retained_in_sanitized_failure_excerpt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "raw.log"

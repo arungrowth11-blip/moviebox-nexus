@@ -14,8 +14,13 @@ REDACTIONS = (
     (re.compile(r"""(?i)magnet:\?[^\s"'<>]+"""), "<redacted-magnet>"),
     (re.compile(r"""(?i)\b(?:https?|udp)://[^\s"'<>]+"""), "<redacted-url>"),
     (
-        re.compile(r"""(?i)(["']?(?:token|authorization|api[_-]?key|password|secret)["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s"',;}]+"""),
+        re.compile(r"""(?i)(["']?(?:token|authorization|api[_-]?key|password|passwd|pass|secret|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s"',;}]+"""),
         r"\1<redacted>",
+    ),
+    (re.compile(r"""(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"""), "Bearer <redacted>"),
+    (
+        re.compile(r"""(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])"""),
+        "<redacted-token>",
     ),
     (re.compile(r"""\b[a-fA-F0-9]{40}\b"""), "<redacted-infohash>"),
     (re.compile(r"""(?i)\b[A-Z2-7]{32}\b"""), "<redacted-infohash>"),

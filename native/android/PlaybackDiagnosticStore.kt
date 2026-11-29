@@ -172,6 +172,14 @@ internal object PlaybackDiagnosticRedactor {
             "$1=<redacted>"
         )
         value = value.replace(
+            Regex("""(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"""),
+            "<redacted-bearer>"
+        )
+        value = value.replace(
+            Regex("""(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])"""),
+            "<redacted-token>"
+        )
+        value = value.replace(
             Regex("""(?i)(?<![0-9a-f:])(?:(?:[0-9a-f]{1,4}:){1,7}|:)(?::[0-9a-f]{1,4}){1,7}(?![0-9a-f:])|(?<![0-9a-f:])::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}(?![0-9a-f:])"""),
             "<redacted-ip>"
         )

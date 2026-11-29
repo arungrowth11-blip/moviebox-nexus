@@ -158,6 +158,19 @@ def main() -> int:
         if not Path(required_file).is_file():
             raise SystemExit(f"Missing playback diagnostic source/test: {required_file}")
 
+    # Native/player failures must never bypass the shared log redactor.
+    for native_path in (
+        Path("native/android/MainActivity.kt"),
+        Path("native/android/EmbeddedTorrentEngine.kt"),
+    ):
+        native_source = native_path.read_text(encoding="utf-8")
+        if re.search(r"\\bLog\\.(?:i|w|e)\\s*\\(", native_source):
+            raise SystemExit(f"{native_path} still writes directly to Android logcat.")
+        if "PlaybackSafeLog." not in native_source:
+            raise SystemExit(f"{native_path} does not use the shared sanitized logger.")
+    native_store = Path("native/android/PlaybackDiagnosticStore.kt").read_text(encoding="utf-8")
+    if "PlaybackDiagnosticRedactor.sanitize" not in native_store or "PlaybackSafeLog" not in native_store:
+        raise SystemExit("Native diagnostics do not share the redactor and safe logger.")
     if "MovieBox-Nexus-OS-APK" not in verify:
         raise SystemExit("release-apk-verify does not consume the release artifact.")
     if 'python3 scripts/sanitize_ci_diagnostics.py "$raw_log" "$sanitized_log"' not in integration:

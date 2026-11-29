@@ -53,6 +53,17 @@ class PlaybackDiagnosticStoreTest {
         assertTrue(safe.contains("<redacted>"))
     }
     @Test
+    fun diagnosticTextRedactsStandaloneBearerTokensAndJwtValues() {
+        val bearer = "private-bearer-token"
+        val jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue"
+        val safe = PlaybackDiagnosticRedactor.sanitize("Bearer $bearer $jwt")
+
+        assertFalse(safe.contains(bearer))
+        assertFalse(safe.contains(jwt))
+        assertTrue(safe.contains("<redacted-bearer>"))
+        assertTrue(safe.contains("<redacted-token>"))
+    }
+    @Test
     fun processFailureReportRedactsPrivateMediaAndNetworkDetails() {
         val report = PlaybackDiagnosticStore.processFailureReport(
             category = "previous_native_crash",
