@@ -911,6 +911,7 @@ class AddonCatalog {
   final String baseUrl;
   final String manifestUrl;
   final Set<String> types;
+  final Set<String> extraSupported;
 
   AddonCatalog({
     required this.addonName,
@@ -919,7 +920,9 @@ class AddonCatalog {
     required this.baseUrl,
     required this.manifestUrl,
     Set<String>? types,
-  }) : types = types ?? <String>{};
+    Set<String>? extraSupported,
+  }) : types = types ?? <String>{},
+       extraSupported = extraSupported ?? <String>{};
 }
 
 class _CachedAddonManifest {
@@ -1043,9 +1046,11 @@ class CatalogEngine {
           id: id,
           baseUrl: addon.baseUrl,
           manifestUrl: addon.manifestUrl,
+          extraSupported: definition.extraSupported.toSet(),
         ),
       );
       catalog.types.add(type);
+      catalog.extraSupported.addAll(definition.extraSupported);
     }
     return grouped.values.toList();
   }
@@ -1068,29 +1073,82 @@ class CatalogEngine {
     return fetchRow(uri.toString(), null, type: type);
   }
 
-  Future<List<Meta>> search(String query) async {
-    if (query.trim().isEmpty) return [];
-    final q = Uri.encodeComponent(query.trim());
-    final out = <Meta>[];
+  Future<List<Meta>> search(
+    String query, {
+    List<ManagedAddon> addons = const <ManagedAddon>[],
+  }) async {
+    final normalized = query.trim();
+    if (normalized.isEmpty) return <Meta>[];
 
+    final encoded = Uri.encodeComponent(normalized);
+    final globalRequests = <Future<List<Meta>>>[];
     for (final type in ['movie', 'series']) {
-      try {
-        final r = await _client
-            .get(Uri.parse('$_cinemeta/catalog/$type/top/search=$q.json'))
-            .timeout(const Duration(seconds: 6));
-        if (r.statusCode == 200) {
-          final metas = (jsonDecode(r.body) as Map)['metas'];
-          if (metas is List) {
-            out.addAll(
-              metas.whereType<Map>().map(
-                (m) => Meta.fromJson(Map<String, dynamic>.from(m)),
-              ),
-            );
-          }
+      globalRequests.add(() async {
+        try {
+          final response = await _client
+              .get(Uri.parse('$_cinemeta/catalog/$type/top/search=$encoded.json'))
+              .timeout(const Duration(seconds: 6));
+          if (response.statusCode != 200) return <Meta>[];
+          final metas = (jsonDecode(response.body) as Map)['metas'];
+          if (metas is! List) return <Meta>[];
+          return metas
+              .whereType<Map>()
+              .map((item) => Meta.fromJson(Map<String, dynamic>.from(item)))
+              .toList(growable: false);
+        } catch (_) {
+          return <Meta>[];
         }
-      } catch (_) {}
+      }());
     }
-    return out;
+
+    // Search only provider catalogs that explicitly declare the Stremio
+    // "search" extra. Do not guess endpoints or query feeds that cannot search.
+    final catalogLists = await Future.wait(
+      addons.take(16).map(fetchAddonCatalogs),
+    );
+    final searchable = <AddonCatalog>[];
+    final seenCatalogs = <String>{};
+    for (final catalogs in catalogLists) {
+      for (final catalog in catalogs) {
+        if (!catalog.extraSupported.contains('search')) continue;
+        final key = '${catalog.manifestUrl}|${catalog.id}|${catalog.catalogName}';
+        if (seenCatalogs.add(key)) searchable.add(catalog);
+      }
+    }
+
+    final addonRequests = <Future<List<Meta>>>[];
+    for (final catalog in searchable) {
+      for (final type in ['movie', 'series']) {
+        if (!catalog.types.contains(type)) continue;
+        addonRequests.add(() async {
+          try {
+            final uri = StremioAddonManifest.catalogSearchUri(
+              catalog.manifestUrl,
+              type: type,
+              id: catalog.id,
+              query: normalized,
+            );
+            return await fetchRow(
+              uri.toString(),
+              null,
+              type: type,
+            ).timeout(const Duration(seconds: 9));
+          } catch (_) {
+            return <Meta>[];
+          }
+        }());
+      }
+    }
+
+    final global = await Future.wait(globalRequests);
+    final provider = await Future.wait(addonRequests.take(24));
+    final merged = <Meta>[];
+    final seenMeta = <String>{};
+    for (final item in [...global.expand((items) => items), ...provider.expand((items) => items)]) {
+      final key = '${item.type}|${item.id}';
+      if (item.id.isNotEmpty && seenMeta.add(key)) merged.add(item);
+    }
+    return merged;
   }
 
   Future<List<Map<String, dynamic>>> fetchEpisodes(String id) async {
@@ -2856,6 +2914,7 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
                           context: context,
                           builder: (_) => SearchModal(
                             engine: engine,
+                            addons: widget.addons,
                             onShowDetails: _openDetails,
                           ),
                         ),
@@ -3291,6 +3350,7 @@ class _HomeScreenState extends State<HomeScreen> {
             '${catalog.manifestUrl}|${catalog.id}|${catalog.catalogName}';
         final current = unique.putIfAbsent(key, () => catalog);
         current.types.addAll(catalog.types);
+        current.extraSupported.addAll(catalog.extraSupported);
       }
     }
     final requests = <Future<MapEntry<String, List<Meta>>>>[];
@@ -5962,11 +6022,13 @@ class _DetailsSheetState extends State<DetailsSheet> {
 
 class SearchModal extends StatefulWidget {
   final CatalogEngine engine;
+  final List<ManagedAddon> addons;
   final void Function(Meta) onShowDetails;
 
   const SearchModal({
     super.key,
     required this.engine,
+    required this.addons,
     required this.onShowDetails,
   });
 
@@ -5989,7 +6051,10 @@ class _SearchModalState extends State<SearchModal> {
     if (_ctrl.text.trim().isEmpty) return;
     setState(() => _searching = true);
 
-    final items = await widget.engine.search(_ctrl.text);
+    final items = await widget.engine.search(
+      _ctrl.text,
+      addons: widget.addons,
+    );
 
     if (!mounted) return;
     setState(() {

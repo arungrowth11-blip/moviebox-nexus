@@ -400,4 +400,44 @@ void main() {
       }
     },
   );
+  test(
+    'catalog search capability is read from manifest extras and preserves config tokens',
+    () {
+      final manifest = StremioAddonManifest.fromJson({
+        'id': 'org.moviebox.search',
+        'name': 'Search-capable addon',
+        'resources': ['catalog'],
+        'types': ['movie'],
+        'catalogs': [
+          {
+            'type': 'movie',
+            'id': 'indian_movies',
+            'name': 'Indian Movies',
+            'extra': [
+              {'name': 'search', 'isRequired': false},
+              {'name': 'genre', 'isRequired': false},
+            ],
+          },
+        ],
+      });
+
+      expect(
+        manifest.catalogs.single.extraSupported,
+        containsAll(['search', 'genre']),
+      );
+
+      final uri = StremioAddonManifest.catalogSearchUri(
+        'https://addon.example/config/manifest.json?token=private-config',
+        type: 'movie',
+        id: 'indian_movies',
+        query: 'Oppenheimer India',
+      );
+      expect(
+        uri.path,
+        '/config/catalog/movie/indian_movies/search=Oppenheimer%20India.json',
+      );
+      expect(uri.queryParameters['token'], 'private-config');
+    },
+  );
+
 }
