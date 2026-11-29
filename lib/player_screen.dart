@@ -1381,7 +1381,6 @@ class _PlayerScreenState extends State<PlayerScreen>
               caseSensitive: false,
             ).hasMatch(value);
       }
-      }
 
       bool isEnglish(String label) {
         final value = label.toLowerCase();

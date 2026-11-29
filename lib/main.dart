@@ -16,6 +16,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'player_screen.dart';
 import 'src/platform/tv_tab_back_stack.dart';
+import 'src/catalog/india_catalog_policy.dart';
 
 const _bg = Color(0xFF0A0B10);
 const _panel = Color(0xFF141724);
@@ -1047,6 +1048,25 @@ class CatalogEngine {
       catalog.types.add(type);
     }
     return grouped.values.toList();
+  }
+
+  /// Fetches only a catalogue/type declared by the selected addon's manifest.
+  /// Catalogue metadata does not imply that a playable stream exists.
+  Future<List<Meta>> fetchAddonCatalogItems(
+    AddonCatalog catalog,
+    String type,
+  ) async {
+    if (!catalog.types.contains(type) ||
+        !{'movie', 'series'}.contains(type)) {
+      return <Meta>[];
+    }
+    final uri = StremioAddonManifest.resourceUri(
+      catalog.manifestUrl,
+      resource: 'catalog',
+      type: type,
+      id: catalog.id,
+    );
+    return fetchRow(uri.toString(), null, type: type);
   }
 
   Future<List<Meta>> search(String query) async {
@@ -3053,6 +3073,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? heroDebounce;
   int? activeBrandIndex;
   bool indiaLoading = true;
+  bool indiaCatalogLoading = true;
+  final Map<String, List<Meta>> indianCatalogRows = <String, List<Meta>>{};
+  final List<String> indianCatalogRowTitles = <String>[];
 
   int get year => DateTime.now().year;
 
@@ -3144,30 +3167,58 @@ class _HomeScreenState extends State<HomeScreen> {
     if (activeBrandIndex == null) {
       specs.addAll([
         CatalogRowSpec(
-          title: '$y New Releases',
-          primaryUrl: '$_cinemeta/catalog/movie/top.json',
-          fallbackUrl: '$_cinemeta/catalog/movie/imdbRating.json',
+          title: 'Global • New Releases',
+          primaryUrl: '$_cinemeta/catalog/movie/top/year=$y.json',
+          fallbackUrl: '$_cinemeta/catalog/movie/top.json',
         ),
         CatalogRowSpec(
-          title: '${y - 1} Blockbusters',
+          title: 'Global • ${y - 1} Blockbusters',
           primaryUrl: '$_cinemeta/catalog/movie/imdbRating.json',
           fallbackUrl: '$_cinemeta/catalog/movie/top.json',
         ),
         CatalogRowSpec(
-          title: 'Horror & Supernatural',
+          title: 'Global • Horror & Supernatural',
           primaryUrl: '$_cinemeta/catalog/movie/top/genre=Horror.json',
         ),
         CatalogRowSpec(
-          title: 'Sci-Fi & Cyberpunk',
+          title: 'Global • Sci-Fi & Cyberpunk',
           primaryUrl: '$_cinemeta/catalog/movie/top/genre=Sci-Fi.json',
         ),
         CatalogRowSpec(
-          title: 'Crime & Thrillers',
+          title: 'Global • Crime & Thrillers',
           primaryUrl: '$_cinemeta/catalog/movie/top/genre=Thriller.json',
         ),
         CatalogRowSpec(
-          title: 'High-Octane Action',
+          title: 'Global • High-Octane Action',
           primaryUrl: '$_cinemeta/catalog/movie/top/genre=Action.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Romance',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Romance.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Comedy',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Comedy.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Drama',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Drama.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Documentary',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Documentary.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Family',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Family.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Animation',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Animation.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Fantasy',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Fantasy.json',
         ),
       ]);
     }
@@ -3182,7 +3233,8 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     if (!widget.onlyTheaters && !widget.onlyAnime) {
-      _loadIndia();
+      unawaited(_loadGlobalPopularity());
+      unawaited(_loadIndianCatalogRows());
     }
 
     for (final spec in _buildSpecs()) {
@@ -3190,28 +3242,85 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _loadIndia() async {
-    setState(() => indiaLoading = true);
-
-    final items = await widget.engine.fetchRow(
-      '$_cinemeta/catalog/movie/top.json',
-      '$_cinemeta/catalog/movie/imdbRating.json',
-    );
-
+  Future<void> _loadGlobalPopularity() async {
+    if (mounted) setState(() => indiaLoading = true);
+    final results = await Future.wait([
+      widget.engine.fetchRow(
+        '$_cinemeta/catalog/movie/top.json',
+        '$_cinemeta/catalog/movie/imdbRating.json',
+      ),
+      widget.engine.fetchRow(
+        '$_cinemeta/catalog/series/top.json',
+        '$_cinemeta/catalog/series/imdbRating.json',
+        type: 'series',
+      ),
+    ]);
     if (!mounted) return;
     setState(() {
-      rows['Popular Movies'] = items;
+      rows['Global Popular Movies'] = results[0];
+      rows['Global Popular Series'] = results[1];
       indiaLoading = false;
-      if (hero == null && items.isNotEmpty) {
-        hero = items.first;
+      if (hero == null && results[0].isNotEmpty) hero = results[0].first;
+    });
+  }
+
+  Future<void> _loadIndianCatalogRows() async {
+    if (mounted) {
+      setState(() {
+        indiaCatalogLoading = true;
+        indianCatalogRows.clear();
+        indianCatalogRowTitles.clear();
+      });
+    }
+    final catalogLists = await Future.wait(
+      widget.addons.map(widget.engine.fetchAddonCatalogs),
+    );
+    final unique = <String, AddonCatalog>{};
+    for (final catalogs in catalogLists) {
+      for (final catalog in catalogs) {
+        if (!isIndianCatalogSource(
+          addonName: catalog.addonName,
+          catalogName: catalog.catalogName,
+          manifestUrl: catalog.manifestUrl,
+        )) continue;
+        final key =
+            '${catalog.manifestUrl}|${catalog.id}|${catalog.catalogName}';
+        final current = unique.putIfAbsent(key, () => catalog);
+        current.types.addAll(catalog.types);
+      }
+    }
+    final requests = <Future<MapEntry<String, List<Meta>>>>[];
+    for (final catalog in unique.values) {
+      for (final type in ['movie', 'series']) {
+        if (!catalog.types.contains(type)) continue;
+        final title =
+            'INDIA • ${catalog.catalogName} • ${type == 'movie' ? 'Movies' : 'Series'}';
+        requests.add(
+          widget.engine
+              .fetchAddonCatalogItems(catalog, type)
+              .then((items) => MapEntry(title, items)),
+        );
+      }
+    }
+    final results = await Future.wait(requests);
+    if (!mounted) return;
+    setState(() {
+      for (final result in results) {
+        if (result.value.isEmpty) continue;
+        indianCatalogRows[result.key] = result.value;
+        indianCatalogRowTitles.add(result.key);
+      }
+      indianCatalogRowTitles.sort();
+      indiaCatalogLoading = false;
+      if (hero == null) {
+        for (final items in indianCatalogRows.values) {
+          if (items.isNotEmpty) {
+            hero = items.first;
+            break;
+          }
+        }
       }
     });
-    final series = await widget.engine.fetchRow(
-      '$_cinemeta/catalog/series/top.json',
-      '$_cinemeta/catalog/series/imdbRating.json',
-      type: 'series',
-    );
-    if (mounted) setState(() => rows['Popular Series'] = series);
   }
 
   Future<void> _loadRow(CatalogRowSpec spec) async {
@@ -3267,8 +3376,8 @@ class _HomeScreenState extends State<HomeScreen> {
               activeBrandIndex == null)
             SliverToBoxAdapter(
               child: _buildPosterRow(
-                title: 'Popular Movies',
-                items: rows['Popular Movies'] ?? [],
+                title: 'GLOBAL • POPULAR MOVIES',
+                items: rows['Global Popular Movies'] ?? [],
                 accent: const Color(0xFFFF9933),
                 showRanks: true,
                 loading: indiaLoading,
@@ -3280,13 +3389,52 @@ class _HomeScreenState extends State<HomeScreen> {
               activeBrandIndex == null)
             SliverToBoxAdapter(
               child: _buildPosterRow(
-                title: 'Popular Series',
-                items: rows['Popular Series'] ?? [],
+                title: 'GLOBAL • POPULAR SERIES',
+                items: rows['Global Popular Series'] ?? [],
                 accent: _cyan,
                 showRanks: false,
                 loading: indiaLoading,
               ),
             ),
+          if (!widget.onlyTheaters &&
+              !widget.onlyAnime &&
+              activeBrandIndex == null)
+            SliverToBoxAdapter(child: _buildIndianCatalogHeader()),
+
+          if (!widget.onlyTheaters &&
+              !widget.onlyAnime &&
+              activeBrandIndex == null)
+            ...indianCatalogRowTitles.map(
+              (title) => SliverToBoxAdapter(
+                child: _buildPosterRow(
+                  title: title,
+                  items: indianCatalogRows[title] ?? const <Meta>[],
+                  accent: const Color(0xFFFF9933),
+                  showRanks: false,
+                ),
+              ),
+            ),
+
+          if (!widget.onlyTheaters &&
+              !widget.onlyAnime &&
+              activeBrandIndex == null &&
+              indiaCatalogLoading)
+            SliverToBoxAdapter(
+              child: _buildPosterRow(
+                title: 'INDIA • DISCOVERING DECLARED CATALOGS',
+                items: const <Meta>[],
+                accent: const Color(0xFFFF9933),
+                loading: true,
+              ),
+            ),
+
+          if (!widget.onlyTheaters &&
+              !widget.onlyAnime &&
+              activeBrandIndex == null &&
+              !indiaCatalogLoading &&
+              indianCatalogRowTitles.isEmpty)
+            SliverToBoxAdapter(child: _buildIndiaCatalogEmptyState()),
+
           if (activeBrandIndex != null &&
               !_brands[activeBrandIndex!].hasCatalog)
             SliverToBoxAdapter(
@@ -3313,6 +3461,66 @@ class _HomeScreenState extends State<HomeScreen> {
 
           const SliverToBoxAdapter(child: SizedBox(height: 40)),
         ],
+      ),
+    );
+  }
+
+  Widget _buildIndianCatalogHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 22, 16, 4),
+      child: Row(
+        children: [
+          const Icon(Icons.public, color: Color(0xFFFF9933)),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'INDIA • CINEMA & REGIONAL STREAMING',
+              style: TextStyle(
+                color: Color(0xFFFF9933),
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.1,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Refresh Indian catalogs',
+            onPressed: _loadIndianCatalogRows,
+            icon: const Icon(Icons.refresh, color: Color(0xFFFF9933)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildIndiaCatalogEmptyState() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: _Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Indian catalogue feeds are temporarily unavailable.',
+                style: TextStyle(color: _textPri, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'MovieBox shows only titles returned by configured Indian catalog manifests. Add an Indian/regional Stremio catalogue in Addons or retry; no sample titles are inserted.',
+                style: TextStyle(color: _muted, height: 1.4, fontSize: 12),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => unawaited(_loadIndianCatalogRows()),
+                  icon: const Icon(Icons.refresh, color: _cyan),
+                  label: const Text('Retry'),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -4637,6 +4845,112 @@ class _HubScreenState extends State<HubScreen> {
     });
   }
 
+  Future<void> _openIndianCinemaSetup() async {
+    final uri = Uri.parse(
+      'https://indian-stremio-addon-production.up.railway.app/configure',
+    );
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Indian Cinema setup page unavailable.')),
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Indian Cinema setup unavailable: $error')),
+      );
+    }
+  }
+
+  Widget _buildIndiaRestrictionPanel() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+      child: _Card(
+        borderColor: Colors.orangeAccent.withValues(alpha: 0.45),
+        child: ExpansionTile(
+          leading: const Icon(Icons.gavel, color: Colors.orangeAccent),
+          title: const Text(
+            'Unavailable / restricted services in India',
+            style: TextStyle(
+              color: Colors.orangeAccent,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          subtitle: const Text(
+            'Historical restriction register • no stream links or playback routes',
+            style: TextStyle(color: _muted, fontSize: 11),
+          ),
+          children: [
+            for (final group in indiaRestrictedServiceGroups)
+              ExpansionTile(
+                title: Text(
+                  '${group.period} • ${group.services.length} services',
+                  style: const TextStyle(color: _textPri, fontSize: 13),
+                ),
+                subtitle: Text(
+                  group.basis,
+                  style: const TextStyle(color: _muted, fontSize: 10),
+                ),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final service in group.services)
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              service,
+                              style: const TextStyle(fontSize: 10),
+                            ),
+                            backgroundColor: Colors.orangeAccent.withValues(
+                              alpha: 0.10,
+                            ),
+                            side: BorderSide(
+                              color: Colors.orangeAccent.withValues(alpha: 0.25),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIndianCinemaSetupCard() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: _Card(
+        borderColor: _cyan.withValues(alpha: 0.35),
+        child: ListTile(
+          leading: const Icon(Icons.translate, color: _cyan, size: 30),
+          title: const Text(
+            'Indian Cinema • 16-language catalogue',
+            style: TextStyle(color: _textPri, fontWeight: FontWeight.w800),
+          ),
+          subtitle: const Text(
+            'Optional community catalogue. Configure it with your own TMDB credential, then add its generated manifest in Addons. Catalogue metadata does not guarantee a playable stream.',
+            style: TextStyle(color: _muted, fontSize: 11, height: 1.3),
+          ),
+          trailing: IconButton(
+            tooltip: 'Configure Indian Cinema',
+            onPressed: _openIndianCinemaSetup,
+            icon: const Icon(Icons.open_in_new, color: _cyan),
+          ),
+          onTap: _openIndianCinemaSetup,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openStreamingCatalogsSetup() async {
     final uri = Uri.parse(
       'https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/configure',
@@ -4721,6 +5035,8 @@ class _HubScreenState extends State<HubScreen> {
               textAlign: TextAlign.center,
               style: TextStyle(color: _muted, height: 1.5),
             ),
+            _buildIndianCinemaSetupCard(),
+            _buildIndiaRestrictionPanel(),
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: _openStreamingCatalogsSetup,
@@ -4828,7 +5144,12 @@ class _HubScreenState extends State<HubScreen> {
       return const Center(child: CircularProgressIndicator(color: _cyan));
     }
     if (_catalogs.isEmpty) return _emptyCatalogState();
-    return GridView.builder(
+    return Column(
+      children: [
+        _buildIndianCinemaSetupCard(),
+        _buildIndiaRestrictionPanel(),
+        Expanded(
+          child: GridView.builder(
       padding: const EdgeInsets.all(20),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 320,
@@ -4886,6 +5207,9 @@ class _HubScreenState extends State<HubScreen> {
           ),
         );
       },
+          ),
+        ),
+      ],
     );
   }
 }
