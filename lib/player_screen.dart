@@ -2414,10 +2414,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       autofocus: true,
       onKeyEvent: _onKey,
       child: PopScope(
-        canPop: false,
-        onPopInvokedWithResult: (didPop, result) {
-          if (!didPop) _handlePlayerBack();
-        },
+        canPop: true,
         child: Scaffold(
           backgroundColor: Colors.black,
           body: GestureDetector(
