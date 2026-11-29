@@ -1100,7 +1100,9 @@ class CatalogEngine {
 
     final addonRequests = <Future<List<Meta>>>[];
     for (final catalog in searchable) {
+      if (addonRequests.length >= 24) break;
       for (final type in ['movie', 'series']) {
+        if (addonRequests.length >= 24) break;
         if (!catalog.types.contains(type)) continue;
         addonRequests.add(() async {
           try {
@@ -1123,7 +1125,7 @@ class CatalogEngine {
     }
 
     final global = await Future.wait(globalRequests);
-    final provider = await Future.wait(addonRequests.take(24));
+    final provider = await Future.wait(addonRequests);
     final merged = <Meta>[];
     final seenMeta = <String>{};
     for (final item in [...global.expand((items) => items), ...provider.expand((items) => items)]) {
