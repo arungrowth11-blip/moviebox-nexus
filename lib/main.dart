@@ -889,11 +889,26 @@ class AddonManager {
     // must never silently erase a user's configuration.
     final merged = <String, ManagedAddon>{};
     for (final addon in current) {
-      if (addon.manifestUrl.trim().isNotEmpty)
+      final manifestUri = Uri.tryParse(addon.manifestUrl);
+      final baseUri = Uri.tryParse(addon.baseUrl);
+      if (manifestUri != null &&
+          baseUri != null &&
+          manifestUri.hasAuthority &&
+          baseUri.hasAuthority &&
+          !playlistUriContainsCredentials(manifestUri) &&
+          !playlistUriContainsCredentials(baseUri)) {
         merged[addon.manifestUrl] = addon;
+      }
     }
-    final disabled = (prefs.getStringList('disabled_addons') ?? <String>[])
-        .toSet();
+    final rawDisabled =
+        prefs.getStringList('disabled_addons') ?? <String>[];
+    final disabled = rawDisabled.where((value) {
+      final uri = Uri.tryParse(value);
+      return uri != null && !playlistUriContainsCredentials(uri);
+    }).toSet();
+    if (disabled.length != rawDisabled.length) {
+      await prefs.setStringList('disabled_addons', disabled.toList());
+    }
     for (final entry in _seedAddons.entries) {
       if (!disabled.contains(entry.value)) {
         merged.putIfAbsent(
@@ -2449,10 +2464,21 @@ class _RootShellState extends State<RootShell> {
       for (final item in cached) {
         try {
           final decoded = jsonDecode(item);
-          if (decoded is Map)
-            managedAddons.add(
-              ManagedAddon.fromJson(Map<String, dynamic>.from(decoded)),
+          if (decoded is Map) {
+            final addon = ManagedAddon.fromJson(
+              Map<String, dynamic>.from(decoded),
             );
+            final manifestUri = Uri.tryParse(addon.manifestUrl);
+            final baseUri = Uri.tryParse(addon.baseUrl);
+            if (manifestUri != null &&
+                baseUri != null &&
+                manifestUri.hasAuthority &&
+                baseUri.hasAuthority &&
+                !playlistUriContainsCredentials(manifestUri) &&
+                !playlistUriContainsCredentials(baseUri)) {
+              managedAddons.add(addon);
+            }
+          }
         } catch (_) {
           // Skip only the damaged entry, not the entire addon list.
         }
@@ -2490,6 +2516,11 @@ class _RootShellState extends State<RootShell> {
         uri.host.isEmpty) {
       throw const FormatException(
         'Valid HTTP/HTTPS manifest URL enter karein.',
+      );
+    }
+    if (playlistUriContainsCredentials(uri)) {
+      throw const FormatException(
+        'Token/credential-bearing addon manifest URLs are not supported in preferences. Use a non-secret public manifest URL.',
       );
     }
     final response = await http.get(uri).timeout(const Duration(seconds: 12));
