@@ -10,13 +10,18 @@ String sanitizeMovieBoxLogMessage(Object? value) {
     RegExp(r'\b(?:https?|udp|rtsp|rtmp)://[^\s<>"\']+', caseSensitive: false):
         '<redacted URL>',
     RegExp(
-      r'\b(?:access[_-]?token|refresh[_-]?token|token|authorization|password|passwd|secret|api[_-]?key|username|user|sig|hmac)\s*[:=]\s*[^&\s,;]+',
+      r'\b(?:access[_-]?token|refresh[_-]?token|token|authorization|password|passwd|pass|secret|api[_-]?key|username|user|sig|hmac|session(?:id)?|subscription(?:key)?|signature|clientsecret)\s*[:=]\s*[^&\s,;]+',
       caseSensitive: false,
     ): '<redacted credential>',
     RegExp(
       r'(?:/data/(?:user|user_de)/|/data/data/|/storage/emulated/|/storage/self/primary/|/mnt/sdcard/|/sdcard/)[^\s]+',
       caseSensitive: false,
     ): '<redacted path>',
+    RegExp(r'\bBearer\s+[A-Za-z0-9._~+/-]+=*', caseSensitive: false):
+        '<redacted bearer>',
+    RegExp(
+      r'(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])',
+    ): '<redacted token>',
     RegExp(r'\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b'): '<redacted IP>',
     RegExp(r'\b[a-fA-F0-9]{40}\b'): '<redacted info-hash>',
     RegExp(r'\b[A-Z2-7]{32}\b', caseSensitive: false):

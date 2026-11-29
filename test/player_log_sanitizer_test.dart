@@ -28,6 +28,27 @@ void main() {
       expect(result, isNot(contains('192.0.2.10')));
     });
 
+    test('redacts account keys, bearer tokens and JWTs outside URLs', () {
+      const bearer = 'private-bearer-token-value';
+      const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue';
+      final result = sanitizeMovieBoxLogMessage(
+        'username=private-user pass=private-pass sig=private-signature '
+        'hmac=private-hmac sessionid=private-session '
+        'subscription=private-subscription Bearer $bearer $jwt',
+      );
+      for (final secret in [
+        'private-user',
+        'private-pass',
+        'private-signature',
+        'private-hmac',
+        'private-session',
+        'private-subscription',
+        bearer,
+        jwt,
+      ]) {
+        expect(result, isNot(contains(secret)));
+      }
+    });
     test('keeps useful non-sensitive diagnostic context', () {
       final result = sanitizeMovieBoxLogMessage(
         'Media3 setup timed out after 20 seconds',
