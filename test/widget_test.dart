@@ -670,6 +670,7 @@ void main() {
                       '&tr=udp%3A%2F%2Ftracker.example%3A1337%2Fannounce'
                       '&tr=https%3A%2F%2Ftracker2.example%2Fannounce',
                   'fileIdx': 2,
+                  'license': 'Public Domain',
                   'sources': [
                     'tracker:udp://tracker3.example:6969/announce',
                     'tracker:udp://tracker.example:1337/announce',

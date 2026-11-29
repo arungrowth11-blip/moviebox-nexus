@@ -575,6 +575,33 @@ class Meta {
   }
 }
 
+/// Only explicit CC0/Public Domain declarations are accepted from addon
+/// stream responses. A stream capability in a manifest is not rights evidence.
+String? declaredPublicDomainRights(Map<String, dynamic> item) {
+  final behaviorHints = item['behaviorHints'];
+  final candidates = <Object?>[
+    item['rights'],
+    item['license'],
+    item['licenseType'],
+    item['copyright'],
+    if (behaviorHints is Map) behaviorHints['rights'],
+    if (behaviorHints is Map) behaviorHints['license'],
+    if (behaviorHints is Map) behaviorHints['licenseType'],
+  ];
+  for (final candidate in candidates) {
+    if (candidate is! String) continue;
+    final value = candidate.trim().toLowerCase();
+    if (RegExp(r'\\bcc0(?:\\s*1\\.0)?\\b').hasMatch(value) ||
+        value == 'public domain' ||
+        value == 'public-domain' ||
+        value == 'public domain mark' ||
+        value == 'pdm') {
+      return candidate.trim();
+    }
+  }
+  return null;
+}
+
 class StreamLink {
   final String? url;
   final String? infoHash;
@@ -585,6 +612,7 @@ class StreamLink {
   final int? seeders;
   final int? fileIdx;
   final List<String> trackers;
+  final String rightsLabel;
 
   StreamLink({
     this.url,
@@ -596,6 +624,7 @@ class StreamLink {
     this.seeders,
     this.fileIdx,
     this.trackers = const <String>[],
+    this.rightsLabel = '',
   });
 
   bool get isDirect => url != null && url!.startsWith('http');
@@ -615,6 +644,7 @@ class StreamLink {
     seeders: seeders ?? this.seeders,
     fileIdx: fileIdx,
     trackers: trackers ?? this.trackers,
+    rightsLabel: rightsLabel,
   );
 
   int get score {
@@ -1253,6 +1283,11 @@ class CatalogEngine {
                   .take(16)
                   .toList(growable: false);
               if (directUrl == null && rawHash.isEmpty) return null;
+              // A Stremio manifest's stream capability only describes a
+              // technical route. Do not expose or play it without explicit
+              // addon-declared Public Domain/CC0 evidence.
+              final rights = declaredPublicDomainRights(item);
+              if (rights == null) return null;
               final title =
                   (item['title'] ??
                           item['description'] ??
@@ -1324,6 +1359,7 @@ class CatalogEngine {
                 seeders: seeders,
                 fileIdx: fileIdx,
                 trackers: trackerUrls,
+                rightsLabel: rights,
               );
             })
             .whereType<StreamLink>()
@@ -6034,7 +6070,7 @@ class _DetailsSheetState extends State<DetailsSheet> {
             const Padding(
               padding: EdgeInsets.all(16),
               child: Text(
-                'No streams found. Ensure Torrentio/MediaFusion addons are active.',
+                'No addon stream declared Public Domain or CC0 rights. Metadata remains available; unverified links are hidden.',
                 style: TextStyle(color: _muted, fontSize: 14),
               ),
             )
@@ -6104,6 +6140,16 @@ class _DetailsSheetState extends State<DetailsSheet> {
                                     ),
                                   ),
                               ],
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                'Provider-declared ${s.rightsLabel} · not independently verified',
+                                style: const TextStyle(
+                                  color: Colors.orangeAccent,
+                                  fontSize: 10,
+                                ),
+                              ),
                             ),
                             if (s.title.isNotEmpty) ...[
                               const SizedBox(height: 8),
