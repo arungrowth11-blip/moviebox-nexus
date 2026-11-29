@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.provider.OpenableColumns
-import android.util.Log
 import android.view.WindowManager
 import java.io.ByteArrayOutputStream
 import io.flutter.embedding.android.FlutterActivity
@@ -84,7 +83,7 @@ class MainActivity : FlutterActivity() {
             )
             PlaybackDiagnosticStore.save(filesDir, report)
         }.onFailure { error ->
-            Log.w("MovieBoxDiagnostics", "Could not save previous process exit summary.", error)
+            PlaybackSafeLog.warn("MovieBoxDiagnostics", "Could not save previous process exit summary.", error)
         }
     }
     private val playlistFileRequestCode = 7314
@@ -160,7 +159,7 @@ class MainActivity : FlutterActivity() {
                         "Native startPlayback failed: ${error.javaClass.simpleName}: ${error.message ?: "No error message."}"
                     )
                 }.onFailure { captureError ->
-                    Log.w("MovieBoxTorrent", "Could not save start failure diagnostics", captureError)
+                    PlaybackSafeLog.warn("MovieBoxTorrent", "Could not save start failure diagnostics", captureError)
                 }
                 runOnUiThread {
                     result.error("TORRENT_PLAYBACK_FAILED", error.message ?: "Torrent playback failed.", null)
