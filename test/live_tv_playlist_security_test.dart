@@ -43,4 +43,33 @@ void main() {
       );
     });
   });
+
+  group('playlistUriTransportIsSecure', () {
+    test('rejects credential-bearing HTTP playlist URLs', () {
+      expect(
+        playlistUriTransportIsSecure(
+          Uri.parse('http://provider.example/get.php?username=u&password=p'),
+        ),
+        isFalse,
+      );
+    });
+
+    test('accepts credential-bearing HTTPS playlist URLs', () {
+      expect(
+        playlistUriTransportIsSecure(
+          Uri.parse('https://provider.example/get.php?username=u&password=p'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('allows a public HTTP stream without credentials', () {
+      expect(
+        playlistUriTransportIsSecure(
+          Uri.parse('http://public-broadcaster.example/live.m3u8'),
+        ),
+        isTrue,
+      );
+    });
+  });
 }

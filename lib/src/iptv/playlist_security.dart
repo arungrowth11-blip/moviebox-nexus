@@ -17,3 +17,7 @@ bool playlistUriContainsCredentials(Uri uri) {
   }
   return false;
 }
+
+/// Credential-bearing provider playlists must never send secrets over HTTP.
+bool playlistUriTransportIsSecure(Uri uri) =>
+    !playlistUriContainsCredentials(uri) || uri.scheme.toLowerCase() == 'https';

@@ -1686,7 +1686,8 @@ class CatalogEngine {
             if (uri == null ||
                 !uri.hasAuthority ||
                 !{'http', 'https'}.contains(uri.scheme) ||
-                uri.host.isEmpty) {
+                uri.host.isEmpty ||
+                !playlistUriTransportIsSecure(uri)) {
               return <Map<String, String>>[];
             }
             final response = await _client
@@ -2448,7 +2449,7 @@ class _RootShellState extends State<RootShell> {
       );
     }
     final containsCredentials = playlistUriContainsCredentials(uri);
-    if (containsCredentials && uri.scheme != 'https') {
+    if (!playlistUriTransportIsSecure(uri)) {
       throw const FormatException(
         'Credentials wale paid-provider playlist ke liye HTTPS zaroori hai.',
       );
@@ -2461,17 +2462,28 @@ class _RootShellState extends State<RootShell> {
         throw const FormatException('Ye playlist pehle se add hai.');
       }
     }
-    final response = await http
-        .get(
-          uri,
-          headers: const <String, String>{
-            'User-Agent': 'MovieBoxNexus/1.2',
-            'Accept': '*/*',
-          },
-        )
-        .timeout(const Duration(seconds: 15));
+    late final http.Response response;
+    try {
+      response = await http
+          .get(
+            uri,
+            headers: const <String, String>{
+              'User-Agent': 'MovieBoxNexus/1.2',
+              'Accept': '*/*',
+            },
+          )
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      throw const FormatException(
+        'Provider playlist connection failed. Check the provider URL and account.',
+      );
+    }
     if (response.statusCode != 200) {
-      throw Exception('Playlist HTTP ${response.statusCode}');
+      throw FormatException(
+        containsCredentials
+            ? 'Provider rejected the playlist or account (HTTP ${response.statusCode}).'
+            : 'Playlist HTTP ${response.statusCode}',
+      );
     }
     if (response.bodyBytes.length > 15 * 1024 * 1024) {
       throw const FormatException('Playlist 15 MB se badi hai.');
@@ -2520,9 +2532,20 @@ class _RootShellState extends State<RootShell> {
         'Playlist empty hai ya 15 MB limit se badi hai.',
       );
     }
-    if (parsePlaylistDocument(contents).isEmpty) {
+    final parsedChannels = parsePlaylistDocument(contents);
+    if (parsedChannels.isEmpty) {
       throw const FormatException(
         'File mein valid M3U entries ya HTTP(S) stream URLs nahi mile.',
+      );
+    }
+    final containsCredentials = parsedChannels.any((channel) {
+      final rawUrl = channel['url'] ?? '';
+      final uri = Uri.tryParse(rawUrl);
+      return uri != null && playlistUriContainsCredentials(uri);
+    });
+    if (containsCredentials) {
+      throw const FormatException(
+        'Credential-bearing paid playlists ko file se import karna supported nahi hai. Provider ki HTTPS M3U URL add karein, jise secure storage mein rakha jaata hai.',
       );
     }
     final id = DateTime.now().microsecondsSinceEpoch.toString();
