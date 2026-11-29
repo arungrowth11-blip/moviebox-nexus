@@ -44,6 +44,50 @@ void main() {
     });
   });
 
+  group('mediaManifestDeclaresProtection', () {
+    test('detects HLS AES-encrypted media keys', () {
+      expect(
+        mediaManifestDeclaresProtection(
+          '#EXTM3U\\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\\n',
+        ),
+        isTrue,
+      );
+    });
+
+    test('detects Widevine and DASH ContentProtection declarations', () {
+      expect(
+        mediaManifestDeclaresProtection(
+          '<MPD><ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed">Widevine</ContentProtection></MPD>',
+        ),
+        isTrue,
+      );
+    });
+
+    test('allows clear HLS and unprotected DASH manifests', () {
+      expect(
+        mediaManifestDeclaresProtection(
+          '#EXTM3U\\n#EXTINF:6,\\nsegment.ts\\n',
+        ),
+        isFalse,
+      );
+      expect(
+        mediaManifestDeclaresProtection(
+          '<MPD><Period><AdaptationSet /></Period></MPD>',
+        ),
+        isFalse,
+      );
+    });
+
+    test('does not classify an explicit HLS METHOD=NONE as encrypted', () {
+      expect(
+        mediaManifestDeclaresProtection(
+          '#EXTM3U\\n#EXT-X-KEY:METHOD=NONE\\n',
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('playlistUriTransportIsSecure', () {
     test('rejects credential-bearing HTTP playlist URLs', () {
       expect(
