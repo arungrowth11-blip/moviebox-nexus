@@ -164,7 +164,7 @@ def main() -> int:
         Path("native/android/EmbeddedTorrentEngine.kt"),
     ):
         native_source = native_path.read_text(encoding="utf-8")
-        if re.search(r"\\bLog\\.(?:i|w|e)\\s*\\(", native_source):
+        if re.search(r"\bLog\.(?:i|w|e)\s*\(", native_source):
             raise SystemExit(f"{native_path} still writes directly to Android logcat.")
         if "PlaybackSafeLog." not in native_source:
             raise SystemExit(f"{native_path} does not use the shared sanitized logger.")
