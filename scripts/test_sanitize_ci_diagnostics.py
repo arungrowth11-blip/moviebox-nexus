@@ -36,7 +36,7 @@ class SanitizerTests(unittest.TestCase):
                        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue"):
             self.assertNotIn(secret, safe)
 
-    def test_redacts_lowercase_base32_ipv6_and_android_storage_aliases(self) -> None
+    def test_redacts_lowercase_base32_ipv6_and_android_storage_aliases(self) -> None:
         lower_base32_hash = "c" * 32
         ipv6 = "2001:db8::1"
         raw = (
