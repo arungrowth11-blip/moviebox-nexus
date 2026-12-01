@@ -1,157 +1,97 @@
-/// Detects credential-bearing playlist URLs without logging or persisting them.
+import 'dart:convert';
+
+bool _isCredentialKey(String raw) {
+  final key = raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  return const <String>{
+    'username','user','password','passwd','pass','token','accesstoken',
+    'refreshtoken','auth','authorization','proxyauthorization','apikey',
+    'clientsecret','secret','jwt','bearer','session','sessionid',
+    'subscription','subscriptionkey','signature','sig','hmac','cookie','setcookie',
+  }.contains(key);
+}
+
 bool playlistUriContainsCredentials(Uri uri) {
   if (uri.userInfo.isNotEmpty) return true;
-
-  const credentialKeys = <String>{
-    'username',
-    'user',
-    'password',
-    'pass',
-    'token',
-    'accesstoken',
-    'auth',
-    'authorization',
-    'apikey',
-    'key',
-    'clientsecret',
-    'secret',
-    'refreshtoken',
-    'jwt',
-    'bearer',
-    'session',
-    'sessionid',
-    'subscription',
-    'subscriptionkey',
-    'signature',
-    'sig',
-    'hmac',
-  };
-
-  String normalizeKey(String key) =>
-      key.toLowerCase().replaceAll(RegExp(r'[-_]'), '');
-
-  if (uri.queryParameters.keys.any(
-    (key) => credentialKeys.contains(normalizeKey(key)),
-  )) {
-    return true;
-  }
-
-  final fragment = uri.fragment;
-  if (fragment.contains('=')) {
+  if (uri.queryParameters.keys.any(_isCredentialKey)) return true;
+  if (uri.fragment.contains('=')) {
     try {
-      if (Uri.splitQueryString(
-        fragment,
-      ).keys.any((key) => credentialKeys.contains(normalizeKey(key)))) {
+      if (Uri.splitQueryString(uri.fragment).keys.any(_isCredentialKey)) return true;
+    } catch (_) {}
+  }
+  final segments = uri.pathSegments.map((part) => part.toLowerCase()).toList();
+  if (segments.any((segment) {
+    final plain = segment.replaceFirst(RegExp(r'\.[a-z0-9]+$'), '');
+    return RegExp(r'^[a-z0-9_-]{32,}$').hasMatch(plain);
+  })) return true;
+  for (final route in const ['live','movie','series']) {
+    final index = segments.indexOf(route);
+    if (index >= 0 && index + 2 < segments.length) return true;
+  }
+  return false;
+}
+
+bool playlistUriTransportIsSecure(Uri uri) =>
+    !playlistUriContainsCredentials(uri) || uri.scheme.toLowerCase() == 'https';
+
+bool playlistTextContainsCredentials(String contents) {
+  for (final raw in contents.replaceFirst('\uFEFF', '').split(RegExp(r'\r?\n'))) {
+    final line = raw.trim();
+    if (line.isEmpty) continue;
+    if (line.startsWith('#EXTHTTP:')) {
+      try {
+        final decoded = jsonDecode(line.substring('#EXTHTTP:'.length).trim());
+        if (decoded is! Map || decoded.keys.any((key) => _isCredentialKey(key.toString()))) return true;
+      } catch (_) {
         return true;
       }
-    } catch (_) {
-      // Ignore non-query fragments; query and user-info checks still apply.
+      continue;
     }
-  }
-
-  final segments = uri.pathSegments.map((part) => part.toLowerCase()).toList();
-  final hasOpaqueToken = segments.any((segment) {
-    final withoutExtension = segment.replaceFirst(RegExp(r'\.[a-z0-9]+
-    return RegExp(r'^[a-z0-9_-]{32,}$').hasMatch(withoutExtension);
-  });
-  if (hasOpaqueToken) return true;
-
-  for (final route in const <String>['live', 'movie', 'series']) {
-    final index = segments.indexOf(route);
-    if (index >= 0 && index + 2 < segments.length) return true;
-  }
-  return false;
-}
-
-/// Credential-bearing provider playlists must never send secrets over HTTP.
-bool playlistUriTransportIsSecure(Uri uri) =>
-    !playlistUriContainsCredentials(uri) || uri.scheme.toLowerCase() == 'https';
-
-/// Detects credential-bearing HTTP(S) stream entries inside an M3U document.
-bool playlistTextContainsCredentials(String contents) {
-  for (final raw
-      in contents.replaceFirst('\uFEFF', '').split(RegExp(r'\r?\n'))) {
-    final line = raw.trim();
-    if (line.isEmpty || line.startsWith('#')) continue;
+    if (line.startsWith('#EXTVLCOPT:')) {
+      final value = line.substring('#EXTVLCOPT:'.length);
+      final split = value.indexOf('=');
+      if (split > 0) {
+        final key = value.substring(0, split).trim().toLowerCase();
+        if (key == 'http-cookie' || key == 'http-header' || key == 'http-headers') return true;
+      }
+      continue;
+    }
+    if (line.startsWith('#')) continue;
     final uri = Uri.tryParse(line);
     if (uri != null && playlistUriContainsCredentials(uri)) return true;
   }
   return false;
 }
 
-/// Detects manifest-level encryption/DRM declarations. This is an inspection
-/// guard only: it never extracts keys, fetches licences, or attempts decryption.
-bool mediaManifestDeclaresProtection(String contents) {
-  for (final raw in contents.toLowerCase().split('\n')) {
-    final line = raw.trim();
-    if (line.startsWith('#ext-x-key:') ||
-        line.startsWith('#ext-x-session-key:')) {
-      final methodStart = line.indexOf('method=');
-      if (methodStart < 0) return true;
-      final method = line.substring(methodStart + 7).split(',').first.trim();
-      if (method != 'none') return true;
-    }
-  }
-
-  final lower = contents.toLowerCase();
-  return lower.contains('skd://') ||
-      lower.contains('<contentprotection') ||
-      lower.contains('urn:mpeg:dash:mp4protection') ||
-      lower.contains('com.widevine.alpha') ||
-      lower.contains('com.microsoft.playready') ||
-      lower.contains('com.apple.streamingkeydelivery') ||
-      lower.contains('widevine') ||
-      lower.contains('playready');
-}
-), '');
-    return RegExp(r'^[a-z0-9_-]{32,}$').hasMatch(withoutExtension);
-  });
-  if (hasOpaqueToken) return true;
-
-  for (final route in const <String>['live', 'movie', 'series']) {
-    final index = segments.indexOf(route);
-    if (index >= 0 && index + 2 < segments.length) return true;
+bool playlistTextHasMalformedAuthDirective(String contents) {
+  for (final raw in contents.replaceFirst('\uFEFF','').split(RegExp(r'\r?\n'))) {
+    final line=raw.trim();
+    if (!line.startsWith('#EXTHTTP:')) continue;
+    try {
+      final decoded=jsonDecode(line.substring('#EXTHTTP:'.length).trim());
+      if (decoded is! Map) return true;
+      for (final entry in decoded.entries) {
+        final key=entry.key.toString().toLowerCase();
+        if (!const {'user-agent','referer','referrer','authorization',
+          'proxy-authorization','cookie','set-cookie'}.contains(key)) return true;
+        if (entry.value is! String) return true;
+      }
+    } catch (_) { return true; }
   }
   return false;
 }
 
-/// Credential-bearing provider playlists must never send secrets over HTTP.
-bool playlistUriTransportIsSecure(Uri uri) =>
-    !playlistUriContainsCredentials(uri) || uri.scheme.toLowerCase() == 'https';
-
-/// Detects credential-bearing HTTP(S) stream entries inside an M3U document.
-bool playlistTextContainsCredentials(String contents) {
-  for (final raw
-      in contents.replaceFirst('\uFEFF', '').split(RegExp(r'\r?\n'))) {
-    final line = raw.trim();
-    if (line.isEmpty || line.startsWith('#')) continue;
-    final uri = Uri.tryParse(line);
-    if (uri != null && playlistUriContainsCredentials(uri)) return true;
-  }
-  return false;
-}
-
-/// Detects manifest-level encryption/DRM declarations. This is an inspection
-/// guard only: it never extracts keys, fetches licences, or attempts decryption.
 bool mediaManifestDeclaresProtection(String contents) {
   for (final raw in contents.toLowerCase().split('\n')) {
     final line = raw.trim();
-    if (line.startsWith('#ext-x-key:') ||
-        line.startsWith('#ext-x-session-key:')) {
-      final methodStart = line.indexOf('method=');
-      if (methodStart < 0) return true;
-      final method = line.substring(methodStart + 7).split(',').first.trim();
-      if (method != 'none') return true;
+    if (line.startsWith('#ext-x-key:') || line.startsWith('#ext-x-session-key:')) {
+      final at = line.indexOf('method=');
+      if (at < 0 || line.substring(at + 7).split(',').first.trim() != 'none') return true;
     }
   }
-
   final lower = contents.toLowerCase();
-  return lower.contains('skd://') ||
-      lower.contains('<contentprotection') ||
+  return lower.contains('skd://') || lower.contains('<contentprotection') ||
       lower.contains('urn:mpeg:dash:mp4protection') ||
-      lower.contains('com.widevine.alpha') ||
-      lower.contains('com.microsoft.playready') ||
-      lower.contains('com.apple.streamingkeydelivery') ||
-      lower.contains('widevine') ||
+      lower.contains('com.widevine.alpha') || lower.contains('com.microsoft.playready') ||
+      lower.contains('com.apple.streamingkeydelivery') || lower.contains('widevine') ||
       lower.contains('playready');
 }

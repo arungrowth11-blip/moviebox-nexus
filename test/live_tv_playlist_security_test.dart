@@ -157,6 +157,29 @@ http://public-broadcaster.example/live.m3u8
       expect(playlistTextContainsCredentials(playlist), isFalse);
     });
 
+    test('detects Authorization and Cookie inside EXTHTTP directives', () {
+      const playlist = '''#EXTM3U
+#EXTINF:-1,Provider channel
+#EXTHTTP:{"Authorization":"Bearer private-token","Cookie":"session=private-cookie"}
+https://provider.example/live.m3u8
+''';
+      expect(playlistTextContainsCredentials(playlist), isTrue);
+    });
+
+    test('allows benign User-Agent and Referer EXTHTTP directives', () {
+      const playlist = '''#EXTM3U
+#EXTINF:-1,Public channel
+#EXTHTTP:{"User-Agent":"MovieBox","Referer":"https://broadcaster.example/"}
+https://broadcaster.example/live.m3u8
+''';
+      expect(playlistTextContainsCredentials(playlist), isFalse);
+    });
+
+    test('rejects malformed EXTHTTP directives', () {
+      expect(playlistTextContainsCredentials('#EXTM3U\n#EXTHTTP:{invalid}\n'), isTrue);
+      expect(playlistTextHasMalformedAuthDirective('#EXTM3U\n#EXTHTTP:{invalid}\n'), isTrue);
+    });
+
     test('allows a public HTTP stream without credentials', () {
       expect(
         playlistUriTransportIsSecure(
