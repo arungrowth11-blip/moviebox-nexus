@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
-
 import 'package:moviebox_nexus/src/platform/keystore_secret_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
@@ -141,6 +140,7 @@ class GitHubDiagnosticsUploader {
     GitHubDeviceFlowChallenge challenge,
   ) async {
     _requireConfiguration();
+    await _migrateLegacyStorage();
     var intervalSeconds = challenge.intervalSeconds;
 
     while (DateTime.now().isBefore(challenge.expiresAt)) {
@@ -200,7 +200,7 @@ class GitHubDiagnosticsUploader {
         'Diagnostic report is empty or exceeds the safe size limit.',
       );
     }
-    _validateSanitizedReport(reportJson);
+    validateSanitizedReport(reportJson);
 
     final uploadedIds = await _readUploadedReportIds();
     if (uploadedIds.contains(reportId)) return _privateBlobUrl(reportId);
@@ -252,6 +252,7 @@ class GitHubDiagnosticsUploader {
   }
 
   Future<void> disconnect() async {
+    await _migrateLegacyStorage();
     await _storage.delete(key: _accessTokenKey);
     await _storage.delete(key: _refreshTokenKey);
     await _storage.delete(key: _accessExpiryKey);
@@ -306,6 +307,7 @@ class GitHubDiagnosticsUploader {
       'https://github.com/$_repository/blob/HEAD/playback-diagnostics/$reportId';
 
   Future<String> _getAccessToken() async {
+    await _migrateLegacyStorage();
     final accessToken = await _storage.read(key: _accessTokenKey);
     final expiryText = await _storage.read(key: _accessExpiryKey);
     final expiry = int.tryParse(expiryText ?? '');
@@ -391,10 +393,7 @@ class GitHubDiagnosticsUploader {
   }
 
   @visibleForTesting
-  static void validateSanitizedReport(String reportJson) =>
-      _validateSanitizedReport(reportJson);
-
-  static void _validateSanitizedReport(String reportJson) {
+  static void validateSanitizedReport(String reportJson) {
     final decoded = jsonDecode(reportJson);
     if (decoded is! Map || decoded['schemaVersion'] != 1) {
       throw StateError('Unsupported playback diagnostic report format.');
@@ -415,8 +414,12 @@ class GitHubDiagnosticsUploader {
         caseSensitive: false,
       ),
       RegExp(
-        r'(?<![A-Za-z0-9])(?:access[_-]?token|refresh[_-]?token|token|authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*[^\s,;]+',
+        r'\b(?:token|authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*[^\s,;]+',
         caseSensitive: false,
+      ),
+      RegExp(r'\bBearer\s+[A-Za-z0-9._~+/-]+=*', caseSensitive: false),
+      RegExp(
+        r'(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])',
       ),
     ];
     if (forbidden.any((pattern) => pattern.hasMatch(reportJson))) {

@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_vlc_player/flutter_vlc_player.dart';
 import 'package:moviebox_nexus/src/diagnostics/github_diagnostics_uploader.dart';
+import 'package:moviebox_nexus/src/diagnostics/player_log_sanitizer.dart';
+import 'package:moviebox_nexus/src/platform/tv_remote_media_keys.dart';
 import 'package:moviebox_nexus/src/player/media3_startup_policy.dart';
 
 const Color _movieBoxRed = Color(0xFFE50914);
@@ -83,6 +85,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   Timer? _torrentPlaybackStallTimer;
   Timer? _torrentRecoveryResetTimer;
   Timer? _preferredHindiAudioTimer;
+  Timer? _remoteControlsHideTimer;
+  StreamSubscription<bool>? _media3ControlsVisibilitySubscription;
   bool _torrentRecoveryInProgress = false;
   bool _torrentPlaybackProgressObserved = false;
   int _torrentRecoveryAttempts = 0;
@@ -119,6 +123,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _media3InitializedPending = false;
   bool _media3UsesAdaptiveTracks = false;
   bool _preferredHindiAudioApplied = false;
+  bool _preferredVlcAudioApplied = false;
   final FocusNode _focusNode = FocusNode(debugLabel: 'MovieBoxPlayer');
 
   @override
@@ -148,7 +153,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     final method = paused ? 'pausePlayback' : 'resumePlayback';
     unawaited(
       _torrentDiagnostics.invokeMethod<void>(method).catchError((Object error) {
-        debugPrint('MovieBox torrent background state change failed: $error');
+        safeMovieBoxDebugPrint(
+          'MovieBox torrent background state change failed: $error',
+        );
       }),
     );
   }
@@ -162,7 +169,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       // Keep playback functional on platforms that do not register Android's
       // display channel (for example, a Flutter desktop test runner).
     } catch (error) {
-      debugPrint('MovieBox player screen-awake update failed: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox player screen-awake update failed: $error',
+      );
     }
   }
 
@@ -172,7 +181,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (state == AppLifecycleState.resumed) {
       unawaited(_setPlaybackScreenAwake(true));
       _setTorrentBackgroundPaused(false);
-      if (_usingVlc) return;
+      if (_usingVlc) {
+        if (_vlc?.value.isPlaying == true) _showRemotePlayerControls();
+        return;
+      }
       final controller = _media3;
       if (_resumeMedia3AfterLifecyclePause && controller != null) {
         _resumeMedia3AfterLifecyclePause = false;
@@ -180,15 +192,17 @@ class _PlayerScreenState extends State<PlayerScreen>
           try {
             await _playMedia3Native(controller, reason: 'app resumed');
           } catch (error) {
-            debugPrint('MovieBox Media3 resume failed: $error');
+            safeMovieBoxDebugPrint('MovieBox Media3 resume failed: $error');
           }
         }());
       }
+      if (controller?.isPlaying() == true) _showRemotePlayerControls();
       return;
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      _remoteControlsHideTimer?.cancel();
       unawaited(_setPlaybackScreenAwake(false));
       _setTorrentBackgroundPaused(true);
       if (_usingVlc) return;
@@ -199,7 +213,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           try {
             await controller.pause();
           } catch (error) {
-            debugPrint('MovieBox Media3 background pause failed: $error');
+            safeMovieBoxDebugPrint(
+              'MovieBox Media3 background pause failed: $error',
+            );
           }
         }());
       }
@@ -337,7 +353,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (message != _torrentStatusMessage) {
         setState(() => _torrentStatusMessage = message);
       }
-      debugPrint('MovieBox torrent status poll failed: $error');
+      safeMovieBoxDebugPrint('MovieBox torrent status poll failed: $error');
     }
   }
 
@@ -389,7 +405,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           ? 'Media3 and the in-app VLC engine could not play this source. You can retry or open the same HTTP stream in the VLC app installed on this phone. DRM-protected streams may still be unavailable.'
           : 'Media3 and the in-app VLC engine could not start this source. Retry or choose another source.';
     });
-    debugPrint('MovieBox in-app VLC fallback failed: $reason');
+    safeMovieBoxDebugPrint('MovieBox in-app VLC fallback failed: $reason');
   }
 
   Future<void> _openExternalVlc() async {
@@ -446,18 +462,22 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (mounted) setState(() {});
           unawaited(_uploadDiagnosticIfAlreadyConnected(reportId));
         }
-        debugPrint(
+        safeMovieBoxDebugPrint(
           'MovieBox private playback diagnostics saved: '
           '${report?['reportId']} '
           '(retained=${report?['retainedReports']}).',
         );
       } else {
         _torrentFailureDiagnosticCaptured = false;
-        debugPrint('MovieBox playback diagnostic save returned no report.');
+        safeMovieBoxDebugPrint(
+          'MovieBox playback diagnostic save returned no report.',
+        );
       }
     } catch (error) {
       _torrentFailureDiagnosticCaptured = false;
-      debugPrint('MovieBox could not save playback diagnostics: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox could not save playback diagnostics: $error',
+      );
     }
   }
 
@@ -473,7 +493,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           .invokeMapMethod<String, dynamic>('getStatus')
           .timeout(const Duration(seconds: 4));
     } catch (error) {
-      debugPrint('MovieBox torrent failure diagnostics unavailable: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox torrent failure diagnostics unavailable: $error',
+      );
     }
 
     if (!mounted || _disposed) return;
@@ -528,7 +550,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             ? 'Media3 failed while opening the torrent stream, and native diagnostics could not be read. VLC was not started because an alternate decoder cannot fix an unverified or undelivered torrent piece. $reason'
             : 'Torrent transport has not delivered video bytes to the player. VLC was not started because it would request the same incomplete torrent stream. Retry keeps the embedded torrent source active. $details';
       });
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox torrent transport failure (no VLC fallback): $reason; $details',
       );
       return;
@@ -569,7 +591,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _torrentStatusMessage =
           'Recovering torrent playback at ${_timeText(Duration(milliseconds: _pendingPositionMs))}…';
     });
-    debugPrint(
+    safeMovieBoxDebugPrint(
       'MovieBox embedded torrent recovery '
       '${_torrentRecoveryAttempts}/2 at ${_pendingPositionMs}ms: $reason',
     );
@@ -642,7 +664,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
     await native.play();
-    debugPrint(
+    safeMovieBoxDebugPrint(
       'MovieBox Media3 native play [$reason]: '
       'isPlaying=${native.value.isPlaying}, position=${native.value.position}',
     );
@@ -653,7 +675,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     final generation = ++_media3Generation;
     final queued = _media3Transition
         .catchError((Object error) {
-          debugPrint('MovieBox previous Media3 transition failed: $error');
+          safeMovieBoxDebugPrint(
+            'MovieBox previous Media3 transition failed: $error',
+          );
         })
         .then((_) => _startMedia3Serialized(generation));
     _media3Transition = queued;
@@ -665,7 +689,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await nativeController?.pause();
     } catch (error) {
-      debugPrint('MovieBox Media3 pause before release failed: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox Media3 pause before release failed: $error',
+      );
     }
 
     // BetterPlayerController owns its VideoPlayerController. Its
@@ -679,13 +705,16 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_disposed || !mounted || generation != _media3Generation) return;
 
     final previous = _media3;
+    _media3ControlsVisibilitySubscription?.cancel();
+    _media3ControlsVisibilitySubscription = null;
+    _remoteControlsHideTimer?.cancel();
     _media3 = null;
     if (mounted) setState(() {});
     if (previous != null) {
       try {
         await _disposeMedia3Safely(previous);
       } catch (error) {
-        debugPrint(
+        safeMovieBoxDebugPrint(
           'MovieBox old Media3 controller did not release safely: $error',
         );
         if (mounted && !_disposed && generation == _media3Generation) {
@@ -761,15 +790,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
 
     final controls = BetterPlayerControlsConfiguration(
-      controlBarColor: const Color(0xDD08090D),
-      textColor: Colors.white,
-      iconsColor: Colors.white,
+      controlBarColor: const Color(0xD90B1220),
+      textColor: const Color(0xFFF3FAFF),
+      iconsColor: const Color(0xFFB9F5FF),
       progressBarPlayedColor: _movieBoxRed,
       progressBarHandleColor: _movieBoxCyan,
       progressBarBufferedColor: Colors.white54,
       progressBarBackgroundColor: Colors.white24,
       loadingColor: _movieBoxCyan,
-      controlsHideTime: const Duration(seconds: 4),
+      controlsHideTime: const Duration(seconds: 5),
       enableFullscreen: true,
       enableMute: true,
       enableProgressText: true,
@@ -823,6 +852,17 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (_disposed || !mounted || generation != _media3Generation) return;
       nextController = BetterPlayerController(configuration);
       _media3 = nextController;
+      _media3ControlsVisibilitySubscription?.cancel();
+      _media3ControlsVisibilitySubscription = nextController
+          .controlsVisibilityStream
+          .listen((visible) {
+            if (!mounted || _disposed || !identical(_media3, nextController))
+              return;
+            if (_controlsVisible != visible) {
+              setState(() => _controlsVisible = visible);
+            }
+            if (!visible) _remoteControlsHideTimer?.cancel();
+          });
       if (mounted) setState(() {});
       // Cold start can require 65s for metadata, then three first-piece
       // waits (45s each) with two one-second retry gaps: 202s worst case.
@@ -890,7 +930,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           controller,
           reason: 'Media3 setup complete',
         ).catchError((Object error) {
-          debugPrint('MovieBox Media3 initial native play failed: $error');
+          safeMovieBoxDebugPrint(
+            'MovieBox Media3 initial native play failed: $error',
+          );
         }),
       );
     }
@@ -899,6 +941,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_media3UsesAdaptiveTracks) {
       _schedulePreferredHindiAudio(controller);
     }
+    _showRemotePlayerControls();
     _reportPrepared();
     setState(() {
       _loading = false;
@@ -923,7 +966,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         final details =
             event.parameters?.toString() ??
             'Unsupported stream or network error';
-        debugPrint('MovieBox Media3 exception: $details');
+        safeMovieBoxDebugPrint('MovieBox Media3 exception: $details');
         // BetterPlayer dispatches events while iterating its listener list.
         // Defer fallback/disposal until that iteration has completed.
         scheduleMicrotask(() {
@@ -1039,7 +1082,9 @@ class _PlayerScreenState extends State<PlayerScreen>
             controller,
             reason: 'startup clock retry',
           ).catchError((Object error) {
-            debugPrint('MovieBox Media3 playback-start retry failed: $error');
+            safeMovieBoxDebugPrint(
+              'MovieBox Media3 playback-start retry failed: $error',
+            );
           }),
         );
       }
@@ -1079,7 +1124,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           nativeSnapshotAvailable = true;
         }
       } catch (error) {
-        debugPrint('MovieBox first-byte diagnostics unavailable: $error');
+        safeMovieBoxDebugPrint(
+          'MovieBox first-byte diagnostics unavailable: $error',
+        );
       }
     }
     if (!mounted || _disposed || _usingVlc || !identical(_media3, controller)) {
@@ -1154,7 +1201,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (tracker.isNotEmpty) 'tracker: $tracker',
         if (lastError.isNotEmpty) 'last piece/HTTP error: $lastError',
       ].join(' • ');
-      debugPrint('MovieBox torrent first-byte failure: $details');
+      safeMovieBoxDebugPrint('MovieBox torrent first-byte failure: $details');
       setState(() {
         _loading = false;
         _torrentStatusMessage =
@@ -1208,6 +1255,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
 
     _vlcInitStarted = true;
+    _preferredVlcAudioApplied = false;
     final transitionGeneration = ++_media3Generation;
     try {
       await _media3Transition.timeout(const Duration(seconds: 12));
@@ -1225,6 +1273,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
 
     final oldMedia3 = _media3;
+    _media3ControlsVisibilitySubscription?.cancel();
+    _media3ControlsVisibilitySubscription = null;
+    _remoteControlsHideTimer?.cancel();
     _media3 = null;
     if (oldMedia3 != null) {
       try {
@@ -1283,7 +1334,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
       // A VLC source can fail after initialization; the listener below surfaces it.
       if (reason.isNotEmpty) {
-        debugPrint('MovieBox player fallback: $reason');
+        safeMovieBoxDebugPrint('MovieBox player fallback: $reason');
       }
       if (mounted) setState(() {});
     } catch (error) {
@@ -1303,6 +1354,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (controller == null) return;
     final value = controller.value;
 
+    if (value.isInitialized && !_preferredVlcAudioApplied) {
+      _preferredVlcAudioApplied = true;
+      unawaited(_applyPreferredVlcAudio(controller));
+    }
+
     if (value.isInitialized && _loading) {
       if (_pendingPositionMs > 5000 && !_isLive) {
         final position = Duration(milliseconds: _pendingPositionMs);
@@ -1313,6 +1369,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         _loading = false;
         _error = null;
       });
+      _showRemotePlayerControls();
     }
 
     if (value.hasError) {
@@ -1329,6 +1386,47 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (value.isEnded && !_nextCalled && widget.onNext != null) {
       _nextCalled = true;
       widget.onNext!.call();
+    }
+  }
+
+  Future<void> _applyPreferredVlcAudio(VlcPlayerController controller) async {
+    if (!mounted || _disposed || !identical(_vlc, controller)) return;
+    try {
+      final tracks = await controller.getAudioTracks();
+      if (!mounted || _disposed || !identical(_vlc, controller)) return;
+      final entries = tracks.entries.toList()
+        ..sort((a, b) => a.key.compareTo(b.key));
+      bool isHindi(String label) {
+        final value = label.toLowerCase();
+        return value.contains('hindi') ||
+            value.contains('हिंदी') ||
+            RegExp(
+              r'(^|[^a-z])hin([^a-z]|$)',
+              caseSensitive: false,
+            ).hasMatch(value);
+      }
+
+      bool isEnglish(String label) {
+        final value = label.toLowerCase();
+        return value.contains('english') ||
+            RegExp(
+              r'(^|[^a-z])eng([^a-z]|$)',
+              caseSensitive: false,
+            ).hasMatch(value);
+      }
+
+      final hindi = entries.where((entry) => isHindi(entry.value)).toList();
+      final english = entries.where((entry) => isEnglish(entry.value)).toList();
+      final preferred = hindi.isNotEmpty
+          ? hindi.first
+          : english.isNotEmpty
+          ? english.first
+          : null;
+      if (preferred != null) await controller.setAudioTrack(preferred.key);
+    } catch (error) {
+      safeMovieBoxDebugPrint(
+        'MovieBox VLC Hindi-first audio selection unavailable: $error',
+      );
     }
   }
 
@@ -1351,19 +1449,20 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await widget.onSave(position);
     } catch (error) {
-      debugPrint('MovieBox resume save failed: $error');
+      safeMovieBoxDebugPrint('MovieBox resume save failed: $error');
     }
   }
 
   Future<void> _toggleVlcPlayback() async {
     final controller = _vlc;
     if (controller == null || !controller.value.isInitialized) return;
-    if (controller.value.isPlaying) {
+    final wasPlaying = controller.value.isPlaying;
+    if (wasPlaying) {
       await controller.pause();
     } else {
       await controller.play();
     }
-    if (mounted) setState(() => _controlsVisible = true);
+    _showRemotePlayerControls(autoHide: !wasPlaying);
   }
 
   Future<void> _seekVlc(int seconds) async {
@@ -1383,12 +1482,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _schedulePreferredHindiAudio(BetterPlayerController controller) {
     if (_disposed || _preferredHindiAudioApplied) return;
     _preferredHindiAudioTimer?.cancel();
-    // Preserve the broadcaster's selected/default rendition for live channels.
-    if (_isLive) {
-      _preferredHindiAudioApplied = true;
-      return;
-    }
-
+    // Prefer Hindi for VOD and live streams whenever the manifest publishes
+    // an alternate Hindi track. English is the only language fallback.
     var attempts = 0;
     _preferredHindiAudioTimer = Timer.periodic(
       const Duration(milliseconds: 500),
@@ -1404,7 +1499,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         final tracks =
             controller.betterPlayerAsmsAudioTracks ??
             const <BetterPlayerAsmsAudioTrack>[];
-        final hindi = tracks.where((track) {
+        bool isHindi(BetterPlayerAsmsAudioTrack track) {
           final language = (track.language ?? '').toLowerCase();
           final label = (track.label ?? '').toLowerCase();
           return language == 'hi' ||
@@ -1412,16 +1507,35 @@ class _PlayerScreenState extends State<PlayerScreen>
               language.startsWith('hi-') ||
               label.contains('hindi') ||
               label.contains('हिंदी');
-        }).toList();
+        }
 
-        if (hindi.isNotEmpty) {
+        bool isEnglish(BetterPlayerAsmsAudioTrack track) {
+          final language = (track.language ?? '').toLowerCase();
+          final label = (track.label ?? '').toLowerCase();
+          return language == 'en' ||
+              language == 'eng' ||
+              language.startsWith('en-') ||
+              label.contains('english');
+        }
+
+        final hindi = tracks.where(isHindi).toList();
+        final english = tracks.where(isEnglish).toList();
+        final preferred = hindi.isNotEmpty
+            ? hindi.first
+            : english.isNotEmpty
+            ? english.first
+            : null;
+
+        if (preferred != null) {
           try {
-            controller.setAudioTrack(hindi.first);
+            controller.setAudioTrack(preferred);
             _preferredHindiAudioApplied = true;
             timer.cancel();
             return;
           } catch (error) {
-            debugPrint('MovieBox delayed Hindi audio selection failed: $error');
+            safeMovieBoxDebugPrint(
+              'MovieBox delayed Hindi audio selection failed: $error',
+            );
           }
         }
 
@@ -1646,38 +1760,84 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
+  bool get _remoteControlsVisible => _controlsVisible;
+
+  void _showRemotePlayerControls({bool autoHide = true}) {
+    if (!mounted || _disposed) return;
+    if (_usingVlc) {
+      if (!_controlsVisible) setState(() => _controlsVisible = true);
+    } else {
+      _media3?.setControlsVisibility(true);
+      if (!_controlsVisible) setState(() => _controlsVisible = true);
+    }
+    _remoteControlsHideTimer?.cancel();
+    if (autoHide) _scheduleRemoteControlsAutoHide();
+  }
+
+  void _hideRemotePlayerControls() {
+    if (!mounted || _disposed) return;
+    _remoteControlsHideTimer?.cancel();
+    if (_usingVlc) {
+      if (_controlsVisible) setState(() => _controlsVisible = false);
+    } else {
+      _media3?.setControlsVisibility(false);
+      if (_controlsVisible) setState(() => _controlsVisible = false);
+    }
+  }
+
+  void _scheduleRemoteControlsAutoHide() {
+    _remoteControlsHideTimer?.cancel();
+    _remoteControlsHideTimer = Timer(const Duration(seconds: 5), () {
+      if (!mounted || _disposed) return;
+      final isPlaying = _usingVlc
+          ? (_vlc?.value.isPlaying ?? false)
+          : (_media3?.isPlaying() ?? false);
+      if (isPlaying) _hideRemotePlayerControls();
+    });
+  }
+
+  void _handlePlayerBack() {
+    _remoteControlsHideTimer?.cancel();
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+    } else {
+      unawaited(navigator.maybePop());
+    }
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
 
-    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
-      Navigator.maybePop(context);
+    if (key == LogicalKeyboardKey.escape ||
+        key == LogicalKeyboardKey.goBack ||
+        key == LogicalKeyboardKey.browserBack ||
+        key == LogicalKeyboardKey.backspace ||
+        key == LogicalKeyboardKey.gameButtonB) {
+      _handlePlayerBack();
       return KeyEventResult.handled;
     }
 
-    if (_usingVlc) {
-      if (key == LogicalKeyboardKey.select ||
-          key == LogicalKeyboardKey.enter ||
-          key == LogicalKeyboardKey.space ||
-          key == LogicalKeyboardKey.gameButtonA) {
-        unawaited(_toggleVlcPlayback());
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowLeft) {
-        unawaited(_seekVlc(-10));
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowRight) {
-        unawaited(_seekVlc(10));
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowUp ||
-          key == LogicalKeyboardKey.arrowDown) {
-        setState(() => _controlsVisible = !_controlsVisible);
-        return KeyEventResult.handled;
-      }
-    } else if (key == LogicalKeyboardKey.arrowLeft ||
+    if (key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown) {
+      _showRemotePlayerControls();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.arrowLeft ||
         key == LogicalKeyboardKey.arrowRight) {
+      if (!_remoteControlsVisible) {
+        _showRemotePlayerControls();
+        return KeyEventResult.handled;
+      }
+      if (_usingVlc) {
+        if (!_isLive) {
+          unawaited(_seekVlc(key == LogicalKeyboardKey.arrowLeft ? -10 : 10));
+        }
+        _showRemotePlayerControls();
+        return KeyEventResult.handled;
+      }
       final controller = _media3;
       final value = controller?.videoPlayerController?.value;
       if (controller != null &&
@@ -1687,23 +1847,93 @@ class _PlayerScreenState extends State<PlayerScreen>
         final delta = key == LogicalKeyboardKey.arrowLeft ? -10 : 10;
         final target = value.position + Duration(seconds: delta);
         final duration = value.duration;
-        if (duration == null) return KeyEventResult.handled;
-        final clamped = target < Duration.zero
-            ? Duration.zero
-            : (target > duration ? duration : target);
-        unawaited(controller.seekTo(clamped));
-        return KeyEventResult.handled;
+        if (duration != null) {
+          final clamped = target < Duration.zero
+              ? Duration.zero
+              : (target > duration ? duration : target);
+          unawaited(controller.seekTo(clamped));
+        }
       }
-    } else if (key == LogicalKeyboardKey.select ||
+      _showRemotePlayerControls();
+      return KeyEventResult.handled;
+    }
+
+    final mediaCommand = tvRemotePlaybackCommandForKey(key);
+    if (mediaCommand != null) {
+      if (_usingVlc) {
+        final isPlaying = _vlc?.value.isPlaying ?? false;
+        switch (mediaCommand) {
+          case TvRemotePlaybackCommand.toggle:
+            unawaited(_toggleVlcPlayback());
+            break;
+          case TvRemotePlaybackCommand.play:
+            if (!isPlaying) unawaited(_vlc?.play() ?? Future<void>.value());
+            break;
+          case TvRemotePlaybackCommand.pause:
+            if (isPlaying) unawaited(_vlc?.pause() ?? Future<void>.value());
+            break;
+        }
+      } else {
+        final controller = _media3;
+        if (controller != null) {
+          final isPlaying = controller.isPlaying() == true;
+          switch (mediaCommand) {
+            case TvRemotePlaybackCommand.toggle:
+              if (isPlaying) {
+                unawaited(controller.pause());
+              } else {
+                unawaited(
+                  _playMedia3Native(
+                    controller,
+                    reason: 'TV media play/pause key',
+                  ),
+                );
+              }
+              break;
+            case TvRemotePlaybackCommand.play:
+              if (!isPlaying) {
+                unawaited(
+                  _playMedia3Native(
+                    controller,
+                    reason: 'TV media play key',
+                  ),
+                );
+              }
+              break;
+            case TvRemotePlaybackCommand.pause:
+              if (isPlaying) unawaited(controller.pause());
+              break;
+          }
+        }
+      }
+      _showRemotePlayerControls(
+        autoHide: mediaCommand != TvRemotePlaybackCommand.pause,
+      );
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.select ||
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.space ||
         key == LogicalKeyboardKey.gameButtonA) {
+      if (!_remoteControlsVisible) {
+        _showRemotePlayerControls();
+        return KeyEventResult.handled;
+      }
+      if (_usingVlc) {
+        unawaited(_toggleVlcPlayback());
+        return KeyEventResult.handled;
+      }
       final controller = _media3;
       if (controller != null) {
-        if (controller.isPlaying() == true) {
+        final wasPlaying = controller.isPlaying() == true;
+        if (wasPlaying) {
           unawaited(controller.pause());
+          _showRemotePlayerControls(autoHide: false);
         } else {
-          unawaited(_playMedia3Native(controller, reason: 'remote play key'));
+          unawaited(
+            _playMedia3Native(controller, reason: 'TV remote play key'),
+          );
+          _showRemotePlayerControls();
         }
         return KeyEventResult.handled;
       }
@@ -1739,9 +1969,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         reportId: reportId,
         reportJson: reportJson,
       );
-      debugPrint('MovieBox previous private failure report uploaded.');
+      safeMovieBoxDebugPrint(
+        'MovieBox previous private failure report uploaded.',
+      );
     } catch (error) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox previous private failure report upload skipped: $error',
       );
     }
@@ -1763,11 +1995,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         reportId: reportId,
         reportJson: reportJson,
       );
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox failure report uploaded to the private diagnostics repository.',
       );
     } catch (error) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox automatic private diagnostics upload failed: $error',
       );
     }
@@ -2165,7 +2397,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await _media3Transition.timeout(const Duration(seconds: 12));
     } catch (error) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox Media3 transition did not settle during exit: $error',
       );
       return;
@@ -2177,7 +2409,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       try {
         await _disposeMedia3Safely(media3);
       } catch (error) {
-        debugPrint('MovieBox Media3 disposal during exit failed: $error');
+        safeMovieBoxDebugPrint(
+          'MovieBox Media3 disposal during exit failed: $error',
+        );
         return;
       }
     }
@@ -2188,7 +2422,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       try {
         await _releaseVlcSafely(vlc);
       } catch (error) {
-        debugPrint('MovieBox VLC disposal during exit failed: $error');
+        safeMovieBoxDebugPrint(
+          'MovieBox VLC disposal during exit failed: $error',
+        );
         return;
       }
     }
@@ -2199,7 +2435,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             .invokeMethod<void>('stopPlayback')
             .timeout(const Duration(seconds: 20));
       } catch (error) {
-        debugPrint(
+        safeMovieBoxDebugPrint(
           'MovieBox torrent cleanup after player release failed: $error',
         );
       }
@@ -2210,7 +2446,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       controller.removeListener(_onVlcChanged);
     } catch (error) {
-      debugPrint('MovieBox VLC listener cleanup failed: $error');
+      safeMovieBoxDebugPrint('MovieBox VLC listener cleanup failed: $error');
     }
 
     try {
@@ -2220,13 +2456,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     } catch (error) {
       // VLC may report a stale initialized value while native setup is still
       // unwinding. Do not let that prevent the controller from being disposed.
-      debugPrint('MovieBox VLC stop during cleanup was skipped: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox VLC stop during cleanup was skipped: $error',
+      );
     }
 
     try {
       await controller.dispose();
     } catch (error) {
-      debugPrint('MovieBox VLC dispose cleanup failed: $error');
+      safeMovieBoxDebugPrint('MovieBox VLC dispose cleanup failed: $error');
     }
   }
 
@@ -2244,6 +2482,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _torrentPlaybackStallTimer?.cancel();
     _torrentRecoveryResetTimer?.cancel();
     _preferredHindiAudioTimer?.cancel();
+    _remoteControlsHideTimer?.cancel();
+    _media3ControlsVisibilitySubscription?.cancel();
     // Native decoders release before stopPlayback closes the torrent server.
     unawaited(_releasePlayerResources());
 
@@ -2260,158 +2500,170 @@ class _PlayerScreenState extends State<PlayerScreen>
       focusNode: _focusNode,
       autofocus: true,
       onKeyEvent: _onKey,
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            if (_usingVlc) {
-              setState(() => _controlsVisible = !_controlsVisible);
-            }
-          },
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (_usingVlc && _vlc != null)
-                Center(
-                  child: VlcPlayer(
-                    controller: _vlc!,
-                    aspectRatio: _vlc!.value.aspectRatio > 0
-                        ? _vlc!.value.aspectRatio
-                        : 16 / 9,
-                    placeholder: const Center(
-                      child: CircularProgressIndicator(color: _movieBoxCyan),
+      child: PopScope(
+        canPop: true,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (_usingVlc) {
+                if (_controlsVisible) {
+                  _hideRemotePlayerControls();
+                } else {
+                  _showRemotePlayerControls();
+                }
+              }
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_usingVlc && _vlc != null)
+                  Center(
+                    child: VlcPlayer(
+                      controller: _vlc!,
+                      aspectRatio: _vlc!.value.aspectRatio > 0
+                          ? _vlc!.value.aspectRatio
+                          : 16 / 9,
+                      placeholder: const Center(
+                        child: CircularProgressIndicator(color: _movieBoxCyan),
+                      ),
                     ),
+                  )
+                else if (_media3 != null)
+                  Positioned.fill(child: BetterPlayer(controller: _media3!))
+                else
+                  const Center(
+                    child: CircularProgressIndicator(color: _movieBoxCyan),
                   ),
-                )
-              else if (_media3 != null)
-                Positioned.fill(child: BetterPlayer(controller: _media3!))
-              else
-                const Center(
-                  child: CircularProgressIndicator(color: _movieBoxCyan),
-                ),
-              if (_usingVlc && _vlc != null) _vlcControls(),
-              if (_loading) ...[
-                const Align(
-                  alignment: Alignment.center,
-                  child: CircularProgressIndicator(color: _movieBoxCyan),
-                ),
-                if (_isEmbeddedTorrent)
+                if (_usingVlc && _vlc != null) _vlcControls(),
+                if (_loading) ...[
+                  const Align(
+                    alignment: Alignment.center,
+                    child: CircularProgressIndicator(color: _movieBoxCyan),
+                  ),
+                  if (_isEmbeddedTorrent)
+                    Positioned(
+                      left: 24,
+                      right: 24,
+                      bottom: 72,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white12),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _torrentStatusMessage.isEmpty
+                                    ? 'Connecting to the real BitTorrent swarm…'
+                                    : _torrentStatusMessage,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 13,
+                                  height: 1.35,
+                                ),
+                              ),
+                              if (_torrentTechnicalLine.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  _torrentTechnicalLine,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Colors.white38,
+                                    fontSize: 10,
+                                    height: 1.3,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+                if (_error != null)
+                  _errorPanel(
+                    _error!,
+                    onRetry: _retryCurrentEngine,
+                    onOpenInVlc: _canOpenExternalVlc ? _openExternalVlc : null,
+                  ),
+                if (!_usingVlc && _media3 != null && _canSwitchToVlc)
                   Positioned(
-                    left: 24,
-                    right: 24,
-                    bottom: 72,
+                    top: MediaQuery.of(context).padding.top + 4,
+                    right: 58,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.white12),
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: IconButton(
+                        tooltip: 'Switch to VLC compatibility player',
+                        onPressed: () => unawaited(
+                          _switchToVlc(
+                            'User selected VLC compatibility player',
+                          ),
+                        ),
+                        icon: const Icon(
+                          Icons.switch_video,
+                          color: _movieBoxCyan,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (!_usingVlc && _media3 != null)
+                  Positioned(
+                    top: MediaQuery.of(context).padding.top + 4,
+                    right: 10,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: IconButton(
+                        tooltip: 'Audio language',
+                        onPressed: _showMedia3AudioTracks,
+                        icon: const Icon(
+                          Icons.audiotrack,
+                          color: _movieBoxCyan,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (!_usingVlc && _media3 != null)
+                  Positioned(
+                    top: MediaQuery.of(context).padding.top + 4,
+                    left: 10,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(20),
                       ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
+                          horizontal: 12,
+                          vertical: 6,
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _torrentStatusMessage.isEmpty
-                                  ? 'Connecting to the real BitTorrent swarm…'
-                                  : _torrentStatusMessage,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 13,
-                                height: 1.35,
-                              ),
-                            ),
-                            if (_torrentTechnicalLine.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                _torrentTechnicalLine,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Colors.white38,
-                                  fontSize: 10,
-                                  height: 1.3,
-                                ),
-                              ),
-                            ],
-                          ],
+                        child: Text(
+                          _engineLabel,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11,
+                          ),
                         ),
                       ),
                     ),
                   ),
               ],
-              if (_error != null)
-                _errorPanel(
-                  _error!,
-                  onRetry: _retryCurrentEngine,
-                  onOpenInVlc: _canOpenExternalVlc ? _openExternalVlc : null,
-                ),
-              if (!_usingVlc && _media3 != null && _canSwitchToVlc)
-                Positioned(
-                  top: MediaQuery.of(context).padding.top + 4,
-                  right: 58,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    child: IconButton(
-                      tooltip: 'Switch to VLC compatibility player',
-                      onPressed: () => unawaited(
-                        _switchToVlc('User selected VLC compatibility player'),
-                      ),
-                      icon: const Icon(
-                        Icons.switch_video,
-                        color: _movieBoxCyan,
-                      ),
-                    ),
-                  ),
-                ),
-              if (!_usingVlc && _media3 != null)
-                Positioned(
-                  top: MediaQuery.of(context).padding.top + 4,
-                  right: 10,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    child: IconButton(
-                      tooltip: 'Audio language',
-                      onPressed: _showMedia3AudioTracks,
-                      icon: const Icon(Icons.audiotrack, color: _movieBoxCyan),
-                    ),
-                  ),
-                ),
-              if (!_usingVlc && _media3 != null)
-                Positioned(
-                  top: MediaQuery.of(context).padding.top + 4,
-                  left: 10,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      child: Text(
-                        _engineLabel,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
       ),

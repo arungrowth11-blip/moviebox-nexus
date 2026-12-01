@@ -23,19 +23,6 @@ class SanitizerTests(unittest.TestCase):
             self.assertNotIn(secret, safe)
         self.assertIn("<redacted", safe)
 
-    def test_redacts_subscription_credentials_and_token_forms(self) -> None:
-        raw = ("access_token=private-access refresh_token=private-refresh "
-               "username=private-user pass=private-pass sessionid=private-session "
-               "subscription=private-subscription sig=private-sig hmac=private-hmac "
-               "Bearer standalone-private-bearer "
-               "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue")
-        safe = sanitize_line(raw)
-        for secret in ("private-access","private-refresh","private-user","private-pass",
-                       "private-session","private-subscription","private-sig","private-hmac",
-                       "standalone-private-bearer",
-                       "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue"):
-            self.assertNotIn(secret, safe)
-
     def test_redacts_lowercase_base32_ipv6_and_android_storage_aliases(self) -> None:
         lower_base32_hash = "c" * 32
         ipv6 = "2001:db8::1"
@@ -62,6 +49,27 @@ class SanitizerTests(unittest.TestCase):
         self.assertIn("<redacted-infohash>", safe)
         self.assertIn("<redacted-ip>", safe)
 
+    def test_redacts_account_keys_bearer_tokens_and_jwts(self) -> None:
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue"
+        raw = (
+            "access_token=private-access refresh_token=private-refresh username=private-user pass=private-pass sig=private-signature "
+            "hmac=private-hmac sessionid=private-session "
+            "subscription=private-subscription Bearer private-bearer-token " + jwt
+        )
+        safe = sanitize_line(raw)
+        for secret in (
+            "private-access",
+            "private-refresh",
+            "private-user",
+            "private-pass",
+            "private-signature",
+            "private-hmac",
+            "private-session",
+            "private-subscription",
+            "private-bearer-token",
+            jwt,
+        ):
+            self.assertNotIn(secret, safe)
     def test_stack_frames_are_retained_in_sanitized_failure_excerpt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "raw.log"

@@ -18,6 +18,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
+    private val secretVaultExecutor = Executors.newSingleThreadExecutor()
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         capturePreviousProcessExit()
@@ -89,7 +90,6 @@ class MainActivity : FlutterActivity() {
     private val playlistFileRequestCode = 7314
     private var pendingPlaylistFileResult: MethodChannel.Result? = null
     private val torrentExecutor = Executors.newSingleThreadExecutor()
-    private val secretVaultExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var torrentEngine: EmbeddedTorrentEngine? = null
 
     private fun engine(): EmbeddedTorrentEngine {
@@ -225,8 +225,9 @@ class MainActivity : FlutterActivity() {
                         }
                         "write" -> {
                             val value = call.argument<String>("value")
-                            if (value == null) runOnUiThread { result.error("VAULT_INVALID_VALUE", "A secure-storage value is required.", null) }
-                            else {
+                            if (value == null) {
+                                runOnUiThread { result.error("VAULT_INVALID_VALUE", "A secure-storage value is required.", null) }
+                            } else {
                                 KeystoreSecretVault.write(noBackupFilesDir, key, value)
                                 runOnUiThread { result.success(true) }
                             }
@@ -238,6 +239,7 @@ class MainActivity : FlutterActivity() {
                         else -> runOnUiThread { result.notImplemented() }
                     }
                 } catch (_: Throwable) {
+                    // Do not leak values, crypto details, or filesystem locations.
                     runOnUiThread { result.error("VAULT_OPERATION_FAILED", "Secure local storage operation failed.", null) }
                 }
             }
