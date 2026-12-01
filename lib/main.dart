@@ -7,7 +7,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'src/platform/keystore_secret_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:moviebox_nexus/src/addons/stremio_manifest.dart';
 import 'package:path_provider/path_provider.dart';
@@ -19,9 +19,10 @@ import 'player_screen.dart';
 import 'src/platform/tv_tab_back_stack.dart';
 import 'src/catalog/india_catalog_policy.dart';
 import 'src/iptv/playlist_security.dart';
+import 'src/iptv/xmltv_epg.dart';
 import 'src/diagnostics/player_log_sanitizer.dart';
 
-const FlutterSecureStorage _liveTvCredentialStorage = FlutterSecureStorage();
+final KeystoreSecretStorage _liveTvCredentialStorage = KeystoreSecretStorage();
 
 const _bg = Color(0xFF0A0B10);
 const _panel = Color(0xFF141724);
@@ -85,6 +86,7 @@ class UserPlaylistSource {
     required this.name,
     this.url = '',
     this.secureUrlKey = '',
+    this.secureContentKey = '',
     this.localPath = '',
     this.enabled = true,
   });
@@ -92,36 +94,44 @@ class UserPlaylistSource {
   final String name;
   final String url;
   final String secureUrlKey;
+  final String secureContentKey;
   final String localPath;
   final bool enabled;
-  bool get isImportedFile => localPath.isNotEmpty;
+  bool get isImportedFile => secureContentKey.isNotEmpty || localPath.isNotEmpty;
+
   UserPlaylistSource copyWith({
     bool? enabled,
     String? url,
     String? secureUrlKey,
+    String? secureContentKey,
+    String? localPath,
   }) => UserPlaylistSource(
     id: id,
     name: name,
     url: url ?? this.url,
     secureUrlKey: secureUrlKey ?? this.secureUrlKey,
-    localPath: localPath,
+    secureContentKey: secureContentKey ?? this.secureContentKey,
+    localPath: localPath ?? this.localPath,
     enabled: enabled ?? this.enabled,
   );
+
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     'name': name,
-    // Credential-bearing playlist URLs are never written to preferences.
     'url': secureUrlKey.isEmpty ? url : '',
     'secureUrlKey': secureUrlKey,
+    'secureContentKey': secureContentKey,
     'localPath': localPath,
     'enabled': enabled,
   };
+
   factory UserPlaylistSource.fromJson(Map<String, dynamic> json) =>
       UserPlaylistSource(
         id: (json['id'] ?? '').toString(),
         name: (json['name'] ?? 'My playlist').toString(),
         url: (json['url'] ?? '').toString(),
         secureUrlKey: (json['secureUrlKey'] ?? '').toString(),
+        secureContentKey: (json['secureContentKey'] ?? '').toString(),
         localPath: (json['localPath'] ?? '').toString(),
         enabled: json['enabled'] != false,
       );
@@ -243,25 +253,37 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
   var language = '';
   var userAgent = '';
   var referrer = '';
+  var authorization = '';
+  var cookie = '';
+  var epgUrl = '';
   var healthScore = '';
   final lines = body.replaceFirst('\uFEFF', '').split(RegExp(r'\r?\n'));
+
+  String attribute(String line, String key) {
+    final pattern = RegExp(
+      RegExp.escape(key) + r'\s*=\s*["\x27]([^"\x27]*)["\x27]',
+      caseSensitive: false,
+    );
+    return pattern.firstMatch(line)?.group(1) ?? '';
+  }
+
   for (final raw in lines) {
     final line = raw.trim();
     if (line.isEmpty) continue;
+    if (line.startsWith('#EXTM3U')) {
+      epgUrl = attribute(line, 'url-tvg');
+      if (epgUrl.isEmpty) epgUrl = attribute(line, 'x-tvg-url');
+      continue;
+    }
     if (line.startsWith('#EXTINF:')) {
       final comma = line.lastIndexOf(',');
-      name = comma >= 0 && comma + 1 < line.length
-          ? line.substring(comma + 1).trim()
-          : '';
-      id = RegExp(r'tvg-id="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      logo = RegExp(r'tvg-logo="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      group = RegExp(r'group-title="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      country =
-          RegExp(r'tvg-country="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      language =
-          RegExp(r'tvg-language="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      healthScore =
-          RegExp(r'nexus-score="([0-9.]+)"').firstMatch(line)?.group(1) ?? '';
+      name = comma >= 0 && comma + 1 < line.length ? line.substring(comma + 1).trim() : '';
+      id = attribute(line, 'tvg-id');
+      logo = attribute(line, 'tvg-logo');
+      group = attribute(line, 'group-title');
+      country = attribute(line, 'tvg-country');
+      language = attribute(line, 'tvg-language');
+      healthScore = attribute(line, 'nexus-score');
       continue;
     }
     if (line.startsWith('#EXTVLCOPT:')) {
@@ -271,9 +293,13 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
         final key = option.substring(0, separator).trim().toLowerCase();
         final value = option.substring(separator + 1).trim();
         if (key == 'http-user-agent' && value.isNotEmpty) userAgent = value;
-        if ((key == 'http-referrer' || key == 'http-referer') &&
-            value.isNotEmpty) {
-          referrer = value;
+        if ((key == 'http-referrer' || key == 'http-referer') && value.isNotEmpty) referrer = value;
+        if (key == 'http-cookie' && value.isNotEmpty) cookie = value;
+        if (key == 'http-header') {
+          final split = value.indexOf('=');
+          if (split > 0 && value.substring(0, split).trim().toLowerCase() == 'authorization') {
+            authorization = value.substring(split + 1).trim();
+          }
         }
       }
       continue;
@@ -281,36 +307,33 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
     if (line.startsWith('#EXTHTTP:')) {
       try {
         final decoded = jsonDecode(line.substring('#EXTHTTP:'.length).trim());
-        if (decoded is Map) {
-          for (final entry in decoded.entries) {
-            final key = entry.key.toString().toLowerCase();
-            final value = entry.value.toString().trim();
-            if (value.isEmpty) continue;
-            if (key == 'user-agent') userAgent = value;
-            if (key == 'referer' || key == 'referrer') referrer = value;
-          }
+        if (decoded is! Map) return channels;
+        for (final entry in decoded.entries) {
+          final key = entry.key.toString().trim().toLowerCase();
+          final value = entry.value.toString().trim();
+          if (value.isEmpty) continue;
+          if (key == 'user-agent') userAgent = value;
+          if (key == 'referer' || key == 'referrer') referrer = value;
+          if (key == 'authorization' || key == 'proxy-authorization') authorization = value;
+          if (key == 'cookie' || key == 'set-cookie') cookie = value;
         }
-      } catch (_) {}
+      } catch (_) {
+        authorization = '';
+        cookie = '';
+      }
       continue;
     }
     if (line.startsWith('#')) continue;
     final uri = Uri.tryParse(line);
-    if (uri == null ||
-        !uri.hasScheme ||
-        !{'http', 'https'}.contains(uri.scheme) ||
-        uri.host.isEmpty) {
-      continue;
-    }
+    if (uri == null || !uri.hasScheme || !{'http','https'}.contains(uri.scheme) || uri.host.isEmpty) continue;
     final lowerGroup = group.toLowerCase();
     final lowerName = name.toLowerCase();
-    final restricted =
-        lowerGroup.contains('xxx') ||
-        lowerGroup.contains('adult') ||
-        lowerName.contains('xxx') ||
-        lowerName.contains('18+') ||
-        lowerName.contains('adult only');
+    final restricted = lowerGroup.contains('xxx') || lowerGroup.contains('adult') ||
+        lowerName.contains('xxx') || lowerName.contains('18+') || lowerName.contains('adult only');
     if (name.isNotEmpty && !restricted) {
-      channels.add({
+      final authenticated = authorization.isNotEmpty || cookie.isNotEmpty ||
+          playlistUriContainsCredentials(uri);
+      channels.add(<String,String>{
         'id': normalizeIptvChannelId(id),
         'sourceId': id,
         'name': name,
@@ -322,6 +345,11 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
         'language': language,
         'userAgent': userAgent,
         'referrer': referrer,
+        if (authorization.isNotEmpty) 'authorization': authorization,
+        if (cookie.isNotEmpty) 'cookie': cookie,
+        if (epgUrl.isNotEmpty) 'epgUrl': epgUrl,
+        'providerAuthenticated': authenticated.toString(),
+        'accessState': authenticated ? 'paid_subscription_pending' : 'community_unverified',
         if (healthScore.isNotEmpty) 'healthScore': healthScore,
       });
     }
@@ -333,6 +361,8 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
     language = '';
     userAgent = '';
     referrer = '';
+    authorization = '';
+    cookie = '';
     healthScore = '';
   }
   return channels;
@@ -1667,6 +1697,8 @@ class CatalogEngine {
       if ((item['userAgent'] ?? '').isNotEmpty)
         'User-Agent': item['userAgent']!,
       if ((item['referrer'] ?? '').isNotEmpty) 'Referer': item['referrer']!,
+      if ((item['authorization'] ?? '').isNotEmpty) 'Authorization': item['authorization']!,
+      if ((item['cookie'] ?? '').isNotEmpty) 'Cookie': item['cookie']!,
     };
     return _probeLiveTvUrl(uri, headers: headers);
   }
@@ -1711,84 +1743,81 @@ class CatalogEngine {
 
   /// Loads user-added remote playlists and imported files. One failed source
   /// never prevents the built-in or other user playlists from loading.
+  Future<List<Map<String, String>>> attachDeclaredEpg(List<Map<String, String>> channels) async {
+    final urls=channels.map((c)=>(c['epgUrl']??'').trim()).where((u)=>u.isNotEmpty).toSet().take(2);
+    if(urls.isEmpty)return channels;
+    final guides=<String,Map<String,String>>{};
+    await Future.wait(urls.map((raw) async {
+      final uri=Uri.tryParse(raw);
+      if(uri==null||uri.scheme.toLowerCase()!='https'||!uri.hasAuthority||uri.host.isEmpty)return;
+      try {
+        final response=await _client.get(uri,headers:const {'Accept':'application/xml,text/xml'})
+          .timeout(const Duration(seconds:7));
+        if(response.statusCode!=200||response.bodyBytes.length>5*1024*1024)return;
+        guides.addAll(parseXmlTvNowNext(response.body));
+      } catch (_) {}
+    }));
+    return channels.map((channel) {
+      final id=(channel['sourceId']??channel['id']??'').trim();
+      final guide=guides[id];
+      if(guide==null)return channel;
+      return <String,String>{...channel,
+        if((guide['now']??'').isNotEmpty)'nowProgramme':guide['now']!,
+        if((guide['next']??'').isNotEmpty)'nextProgramme':guide['next']!,
+      };
+    }).toList(growable:false);
+  }
+
   Future<List<Map<String, String>>> fetchUserLiveTvChannels(
     List<UserPlaylistSource> sources,
   ) async {
     final enabled = sources.where((source) => source.enabled).take(20).toList();
     if (enabled.isEmpty) return <Map<String, String>>[];
-    final batches = await Future.wait(
-      enabled.map((source) async {
-        try {
-          String body;
-          final remoteUrl = source.secureUrlKey.isNotEmpty
-              ? await _liveTvCredentialStorage.read(key: source.secureUrlKey) ??
-                    ''
-              : source.url;
-          if (remoteUrl.isNotEmpty) {
-            final uri = Uri.tryParse(remoteUrl);
-            if (uri == null ||
-                !uri.hasAuthority ||
-                !{'http', 'https'}.contains(uri.scheme) ||
-                uri.host.isEmpty ||
-                !playlistUriTransportIsSecure(uri)) {
-              return <Map<String, String>>[];
-            }
-            final request = http.Request('GET', uri)
-              ..followRedirects = false
-              ..headers.addAll(const <String, String>{
-                'User-Agent': 'MovieBoxNexus/1.2',
-                'Accept': '*/*',
-              });
-            final streamed = await _client
-                .send(request)
-                .timeout(const Duration(seconds: 12));
-            if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
-              return <Map<String, String>>[];
-            }
-            final response = await http.Response.fromStream(
-              streamed,
-            ).timeout(const Duration(seconds: 12));
-            if (response.statusCode != 200 ||
-                response.bodyBytes.length > 15 * 1024 * 1024) {
-              return <Map<String, String>>[];
-            }
-            body = response.body;
-          } else if (source.localPath.isNotEmpty) {
-            final file = File(source.localPath);
-            if (!await file.exists() ||
-                await file.length() > 15 * 1024 * 1024) {
-              return <Map<String, String>>[];
-            }
-            body = await file.readAsString();
-            if (playlistTextContainsCredentials(body)) {
-              // Imported files are app-private but not Keystore-encrypted.
-              // Credential-bearing provider playlists must use the secure URL flow.
-              return <Map<String, String>>[];
-            }
-          } else {
-            return <Map<String, String>>[];
-          }
-          return parsePlaylistDocument(body, source: source.name)
-              .take(10000)
-              .map(
-                (channel) => <String, String>{
-                  ...channel,
-                  'source': 'My playlist · ${source.name}',
-                  'userPlaylistId': source.id,
-                },
-              )
-              .toList(growable: false);
-        } catch (error) {
-          // Do not print provider URLs or authentication errors; playlist URLs
-          // may contain account credentials or subscription tokens.
-          safeMovieBoxDebugPrint(
-            'MovieBox custom playlist ${source.name} failed.',
-          );
-          return <Map<String, String>>[];
+    final batches = await Future.wait(enabled.map((source) async {
+      try {
+        String body;
+        var sourceAuthenticated = false;
+        if (source.secureUrlKey.isNotEmpty) {
+          final rawUrl = await _liveTvCredentialStorage.read(key: source.secureUrlKey) ?? '';
+          final uri = Uri.tryParse(rawUrl);
+          if (uri == null || !uri.hasAuthority || !{'http','https'}.contains(uri.scheme) ||
+              uri.host.isEmpty || !playlistUriTransportIsSecure(uri)) return <Map<String,String>>[];
+          final request = http.Request('GET',uri)
+            ..followRedirects = false
+            ..headers.addAll(const {'User-Agent':'MovieBoxNexus/1.2','Accept':'*/*'});
+          final streamed = await _client.send(request).timeout(const Duration(seconds:12));
+          if (streamed.statusCode >= 300 && streamed.statusCode < 400) return <Map<String,String>>[];
+          final response = await http.Response.fromStream(streamed).timeout(const Duration(seconds:12));
+          if (response.statusCode != 200 || response.bodyBytes.length > 15 * 1024 * 1024) return <Map<String,String>>[];
+          body = response.body;
+          sourceAuthenticated = playlistUriContainsCredentials(uri);
+        } else if (source.secureContentKey.isNotEmpty) {
+          body = await _liveTvCredentialStorage.read(key: source.secureContentKey) ?? '';
+          if (body.isEmpty || body.length > 15 * 1024 * 1024) return <Map<String,String>>[];
+        } else {
+          return <Map<String,String>>[];
         }
-      }),
-    );
-    return _uniqueLiveChannels(batches.expand((batch) => batch).toList());
+        if (playlistTextHasMalformedAuthDirective(body)) return <Map<String,String>>[];
+        return parsePlaylistDocument(body, source: source.name).take(10000).map((channel) {
+          final uri = Uri.tryParse(channel['url'] ?? '');
+          final authenticated = sourceAuthenticated ||
+              (channel['authorization'] ?? '').isNotEmpty ||
+              (channel['cookie'] ?? '').isNotEmpty ||
+              (uri != null && playlistUriContainsCredentials(uri));
+          return <String,String>{
+            ...channel,
+            'source':'My playlist · ' + source.name,
+            'userPlaylistId':source.id,
+            'providerAuthenticated':authenticated.toString(),
+            'accessState':authenticated ? 'paid_subscription_pending' : 'community_unverified',
+          };
+        }).toList(growable:false);
+      } catch (_) {
+        safeMovieBoxDebugPrint('MovieBox custom playlist ' + source.name + ' failed.');
+        return <Map<String,String>>[];
+      }
+    }));
+    return _uniqueLiveChannels(batches.expand((batch)=>batch).toList());
   }
 
   /// Combines built-in cached feeds with every enabled user playlist.
@@ -2358,72 +2387,59 @@ class _RootShellState extends State<RootShell> {
       try {
         final decoded = jsonDecode(item);
         if (decoded is! Map) continue;
-        var source = UserPlaylistSource.fromJson(
-          Map<String, dynamic>.from(decoded),
-        );
+        var source = UserPlaylistSource.fromJson(Map<String, dynamic>.from(decoded));
         if (source.id.isEmpty) continue;
-
-        if (source.url.isNotEmpty) {
-          final rawUrl = source.url;
-          if (source.localPath.isEmpty) {
-            final key = source.secureUrlKey.isNotEmpty
-                ? source.secureUrlKey
-                : 'moviebox_live_tv_playlist_${source.id}';
-            try {
-              await _liveTvCredentialStorage.write(key: key, value: rawUrl);
-              final storedUrl = await _liveTvCredentialStorage.read(key: key);
-              if (storedUrl != rawUrl) {
-                await _liveTvCredentialStorage.delete(key: key);
-                continue;
-              }
-              source = source.copyWith(url: '', secureUrlKey: key);
-            } catch (_) {
-              await _liveTvCredentialStorage.delete(key: key);
-              continue;
-            }
-          } else {
-            source = source.copyWith(url: '');
-          }
+        if (source.secureUrlKey.isNotEmpty) {
+          await _liveTvCredentialStorage.migrateLegacyKey(source.secureUrlKey);
         }
-
+        if (source.url.isNotEmpty) {
+          final key = source.secureUrlKey.isNotEmpty
+              ? source.secureUrlKey
+              : 'moviebox_live_tv_playlist_' + source.id;
+          await _liveTvCredentialStorage.write(key: key, value: source.url);
+          if (await _liveTvCredentialStorage.read(key: key) != source.url) {
+            await _liveTvCredentialStorage.delete(key: key);
+            continue;
+          }
+          source = source.copyWith(url: '', secureUrlKey: key);
+        }
         if (source.url.isNotEmpty) continue;
         if (source.secureUrlKey.isNotEmpty) {
-          final storedUrl = await _liveTvCredentialStorage.read(
-            key: source.secureUrlKey,
-          );
-          final storedUri = Uri.tryParse(storedUrl ?? '');
-          if (storedUri == null ||
-              !storedUri.hasAuthority ||
-              !{'http', 'https'}.contains(storedUri.scheme) ||
-              storedUri.host.isEmpty ||
-              !playlistUriTransportIsSecure(storedUri)) {
-            continue;
-          }
+          final stored = await _liveTvCredentialStorage.read(key: source.secureUrlKey);
+          final uri = Uri.tryParse(stored ?? '');
+          if (uri == null || !uri.hasAuthority || !{'http','https'}.contains(uri.scheme) ||
+              uri.host.isEmpty || !playlistUriTransportIsSecure(uri)) continue;
         }
         if (source.localPath.isNotEmpty) {
+          final oldFile = File(source.localPath).absolute;
           final support = await getApplicationSupportDirectory();
-          final allowedRoot =
-              Directory(
-                support.path + Platform.pathSeparator + 'user_playlists',
-              ).absolute.path +
-              Platform.pathSeparator;
-          final importedFile = File(source.localPath).absolute;
-          if (!importedFile.path.startsWith(allowedRoot) ||
-              !await importedFile.exists()) {
+          final root = Directory(support.path + Platform.pathSeparator + 'user_playlists').absolute;
+          if (!oldFile.path.startsWith(root.path + Platform.pathSeparator) ||
+              !await oldFile.exists() || await oldFile.length() > 15 * 1024 * 1024) continue;
+          final contents = await oldFile.readAsString();
+          if (contents.isEmpty || parsePlaylistDocument(contents).isEmpty ||
+              playlistTextHasMalformedAuthDirective(contents)) continue;
+          final key = source.secureContentKey.isNotEmpty
+              ? source.secureContentKey
+              : 'moviebox_live_tv_playlist_content_' + source.id;
+          await _liveTvCredentialStorage.write(key: key, value: contents);
+          if (await _liveTvCredentialStorage.read(key: key) != contents) {
+            await _liveTvCredentialStorage.delete(key: key);
             continue;
           }
-          final contents = await importedFile.readAsString();
-          if (contents.length > 15 * 1024 * 1024 ||
-              playlistTextContainsCredentials(contents)) {
-            await importedFile.delete();
-            continue;
-          }
+          await oldFile.delete();
+          source = source.copyWith(localPath: '', secureContentKey: key);
         }
-        if (source.secureUrlKey.isNotEmpty || source.localPath.isNotEmpty) {
+        if (source.secureContentKey.isNotEmpty) {
+          final contents = await _liveTvCredentialStorage.read(key: source.secureContentKey);
+          if (contents == null || contents.isEmpty || contents.length > 15 * 1024 * 1024 ||
+              parsePlaylistDocument(contents).isEmpty) continue;
+        }
+        if (source.secureUrlKey.isNotEmpty || source.secureContentKey.isNotEmpty) {
           loadedPlaylists.add(source);
         }
       } catch (_) {
-        // Drop an entry if secure migration or validation fails.
+        // Fail closed: do not load a provider source when vault migration fails.
       }
     }
 
@@ -2678,65 +2694,41 @@ class _RootShellState extends State<RootShell> {
   ) async {
     final lowerName = fileName.toLowerCase();
     if (!RegExp(r'\.(m3u|m3u8|txt)$').hasMatch(lowerName)) {
-      throw const FormatException(
-        'Sirf .m3u, .m3u8 aur .txt files supported hain.',
-      );
+      throw const FormatException('Sirf .m3u, .m3u8 aur .txt files supported hain.');
     }
     if (contents.isEmpty || contents.length > 15 * 1024 * 1024) {
-      throw const FormatException(
-        'Playlist empty hai ya 15 MB limit se badi hai.',
-      );
+      throw const FormatException('Playlist empty hai ya 15 MB limit se badi hai.');
     }
-    if (playlistTextContainsCredentials(contents)) {
-      throw const FormatException(
-        'Credential-bearing paid playlists ko file se import nahi kar sakte. Provider ki HTTPS M3U URL add karein; woh secure storage mein rahegi.',
-      );
-    }
-    final parsedChannels = parsePlaylistDocument(contents);
-    if (parsedChannels.isEmpty) {
-      throw const FormatException(
-        'File mein valid M3U entries ya HTTP(S) stream URLs nahi mile.',
-      );
-    }
-    final containsCredentials = parsedChannels.any((channel) {
-      final rawUrl = channel['url'] ?? '';
-      final uri = Uri.tryParse(rawUrl);
-      return uri != null && playlistUriContainsCredentials(uri);
-    });
-    if (containsCredentials) {
-      throw const FormatException(
-        'Credential-bearing paid playlists ko file se import karna supported nahi hai. Provider ki HTTPS M3U URL add karein, jise secure storage mein rakha jaata hai.',
-      );
+    if (playlistTextHasMalformedAuthDirective(contents) || parsePlaylistDocument(contents).isEmpty) {
+      throw const FormatException('Playlist format ya authentication directives valid nahi hain.');
     }
     final id = DateTime.now().microsecondsSinceEpoch.toString();
-    final support = await getApplicationSupportDirectory();
-    final directory = Directory(
-      support.path + Platform.pathSeparator + 'user_playlists',
-    );
-    await directory.create(recursive: true);
-    final extension = lowerName.endsWith('.m3u8')
-        ? '.m3u8'
-        : lowerName.endsWith('.txt')
-        ? '.txt'
-        : '.m3u';
-    final file = File(
-      directory.path + Platform.pathSeparator + 'playlist_$id$extension',
-    );
-    await file.writeAsString(contents, flush: true);
+    final vaultKey = 'moviebox_live_tv_playlist_content_' + id;
+    try {
+      await _liveTvCredentialStorage.write(key: vaultKey, value: contents);
+      if (await _liveTvCredentialStorage.read(key: vaultKey) != contents) {
+        await _liveTvCredentialStorage.delete(key: vaultKey);
+        throw const FormatException('Encrypted playlist verification failed.');
+      }
+    } catch (_) {
+      await _liveTvCredentialStorage.delete(key: vaultKey);
+      throw const FormatException('Keystore secure storage unavailable. Playlist was not saved.');
+    }
     final source = UserPlaylistSource(
       id: id,
       name: fileName.trim().isEmpty ? 'Imported playlist' : fileName.trim(),
-      localPath: file.path,
+      secureContentKey: vaultKey,
     );
     if (!mounted) {
-      await file.delete();
+      await _liveTvCredentialStorage.delete(key: vaultKey);
       return;
     }
     setState(() => liveTvPlaylists.add(source));
     try {
       await _save();
     } catch (_) {
-      await file.delete();
+      if (mounted) setState(() => liveTvPlaylists.removeWhere((item) => item.id == id));
+      await _liveTvCredentialStorage.delete(key: vaultKey);
       rethrow;
     }
   }
@@ -2760,6 +2752,9 @@ class _RootShellState extends State<RootShell> {
     await _save();
     if (source.secureUrlKey.isNotEmpty) {
       await _liveTvCredentialStorage.delete(key: source.secureUrlKey);
+    }
+    if (source.secureContentKey.isNotEmpty) {
+      await _liveTvCredentialStorage.delete(key: source.secureContentKey);
     }
     if (source.localPath.isNotEmpty) {
       try {
@@ -4475,9 +4470,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         forceRefresh: forceRefresh,
         userSources: widget.userPlaylists,
       );
+      final channelsWithGuide = await widget.engine.attachDeclaredEpg(channels);
       if (!mounted) return;
       setState(() {
-        if (channels.isNotEmpty) _channels = channels;
+        if (channelsWithGuide.isNotEmpty) _channels = channelsWithGuide;
         _loading = false;
         _refreshing = false;
         _error = _channels.isEmpty
@@ -4742,14 +4738,16 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         final failedUrl = (failed['url'] ?? '').trim();
         if (failedUrl.isNotEmpty) {
           _channelStatusByUrl[failedUrl] =
-              'Unavailable / blocked / encrypted / sign-in required';
+              'Offline / blocked / encrypted / sign-in required · region not verified';
         }
       }
       if (working != null) {
         final workingUrl = (working['url'] ?? '').trim();
         if (workingUrl.isNotEmpty) {
           _channelStatusByUrl[workingUrl] =
-              'Playable check passed · rights not verified';
+              working['providerAuthenticated'] == 'true'
+                  ? 'Playable with entitlement · authenticated provider and stream probe passed; territorial rights not independently verified'
+                  : 'Community/unverified · stream reachable; rights not verified';
         }
       }
       // User playlists may contain credential-bearing stream URLs. Never copy
@@ -4788,6 +4786,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           'User-Agent': working['userAgent']!,
         if ((working['referrer'] ?? '').isNotEmpty)
           'Referer': working['referrer']!,
+        if ((working['authorization'] ?? '').isNotEmpty)
+          'Authorization': working['authorization']!,
+        if ((working['cookie'] ?? '').isNotEmpty)
+          'Cookie': working['cookie']!,
       };
       widget.onPlay(
         working['name'] ?? channel['name'] ?? 'Live TV',
@@ -4800,7 +4802,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       if (!mounted) return;
       setState(() => _checkingChannelUrl = null);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Channel health check failed: $error')),
+        const SnackBar(content: Text('Channel check failed. Provider details are hidden to protect subscription data.')),
       );
     }
   }
