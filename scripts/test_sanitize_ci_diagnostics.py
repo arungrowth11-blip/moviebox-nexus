@@ -52,12 +52,14 @@ class SanitizerTests(unittest.TestCase):
     def test_redacts_account_keys_bearer_tokens_and_jwts(self) -> None:
         jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue"
         raw = (
-            "username=private-user pass=private-pass sig=private-signature "
+            "access_token=private-access refresh_token=private-refresh username=private-user pass=private-pass sig=private-signature "
             "hmac=private-hmac sessionid=private-session "
             "subscription=private-subscription Bearer private-bearer-token " + jwt
         )
         safe = sanitize_line(raw)
         for secret in (
+            "private-access",
+            "private-refresh",
             "private-user",
             "private-pass",
             "private-signature",

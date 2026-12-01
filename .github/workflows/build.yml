@@ -122,6 +122,7 @@ jobs:
             cp "$backup_dir/native-android/EmbeddedTorrentEngine.kt" android/app/src/main/kotlin/com/moviebox/nexus/EmbeddedTorrentEngine.kt
             cp "$backup_dir/native-android/HttpPieceWaiter.kt" android/app/src/main/kotlin/com/moviebox/nexus/HttpPieceWaiter.kt
             cp "$backup_dir/native-android/PlaybackDiagnosticStore.kt" android/app/src/main/kotlin/com/moviebox/nexus/PlaybackDiagnosticStore.kt
+            cp "$backup_dir/native-android/KeystoreSecretVault.kt" android/app/src/main/kotlin/com/moviebox/nexus/KeystoreSecretVault.kt
           fi
           mkdir -p android/app/src/test/kotlin/com/moviebox/nexus
           cp native/android-test/HttpPieceWaiterTest.kt android/app/src/test/kotlin/com/moviebox/nexus/HttpPieceWaiterTest.kt
@@ -1206,6 +1207,7 @@ jobs:
           cp native/android/EmbeddedTorrentEngine.kt android/app/src/main/kotlin/com/moviebox/nexus/EmbeddedTorrentEngine.kt
           cp native/android/HttpPieceWaiter.kt android/app/src/main/kotlin/com/moviebox/nexus/HttpPieceWaiter.kt
           cp native/android/PlaybackDiagnosticStore.kt android/app/src/main/kotlin/com/moviebox/nexus/PlaybackDiagnosticStore.kt
+          cp native/android/KeystoreSecretVault.kt android/app/src/main/kotlin/com/moviebox/nexus/KeystoreSecretVault.kt
 
           python3 - <<'PY'
           from pathlib import Path

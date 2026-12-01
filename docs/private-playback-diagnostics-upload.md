@@ -48,3 +48,7 @@ GitHub Actions emulator diagnostics are a separate workflow artifact. Handset di
 reports are not part of those artifacts. Physical phone and Android TV playback acceptance
 (first frame, sustained playback, seek, exit/cleanup, and background/resume) remains a
 separate release gate.
+
+
+## Keystore-only credentials
+New OAuth tokens, provider playlist URLs and imported playlist contents are encrypted using AES-256-GCM with a non-exportable Android Keystore key. Ciphertext is written only under app noBackupFilesDir. SharedPreferences stores non-secret source metadata and opaque vault IDs only. The previous secure-storage dependency is retained only for verified read/delete migration of values created by older app versions; new writes use the native vault.

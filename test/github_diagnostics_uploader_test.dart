@@ -71,6 +71,8 @@ void main() {
           'HTTPS://private.example/video.m3u8',
           'UDP://tracker.example:6969/announce',
           'token=private-value',
+          'access_token=private-access',
+          'refresh_token=private-refresh',
           'username=private-user',
           'pass=private-pass',
           'sig=private-signature',
