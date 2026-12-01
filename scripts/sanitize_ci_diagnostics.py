@@ -17,6 +17,8 @@ REDACTIONS = (
         re.compile(r"""(?i)(["']?(?:access[_-]?token|refresh[_-]?token|token|authorization|api[_-]?key|password|passwd|pass|username|user|secret|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s"',;}]+"""),
         r"\1<redacted>",
     ),
+    (re.compile(r"""(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"""), "Bearer <redacted>"),
+    (re.compile(r"""(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])"""), "<redacted-token>"),
     (re.compile(r"""\b[a-fA-F0-9]{40}\b"""), "<redacted-infohash>"),
     (re.compile(r"""(?i)\b[A-Z2-7]{32}\b"""), "<redacted-infohash>"),
     (re.compile(r"""(?i)(?<![0-9a-f:])(?:(?:[0-9a-f]{1,4}:){1,7}|:)(?::[0-9a-f]{1,4}){1,7}(?![0-9a-f:])|(?<![0-9a-f:])::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}(?![0-9a-f:])"""), "<redacted-ip>"),
