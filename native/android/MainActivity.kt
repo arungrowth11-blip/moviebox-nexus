@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.provider.OpenableColumns
-import android.util.Log
 import android.view.WindowManager
 import java.io.ByteArrayOutputStream
 import io.flutter.embedding.android.FlutterActivity
@@ -84,12 +83,13 @@ class MainActivity : FlutterActivity() {
             )
             PlaybackDiagnosticStore.save(filesDir, report)
         }.onFailure { error ->
-            Log.w("MovieBoxDiagnostics", "Could not save previous process exit summary.", error)
+            PlaybackSafeLog.warn("MovieBoxDiagnostics", "Could not save previous process exit summary.", error)
         }
     }
     private val playlistFileRequestCode = 7314
     private var pendingPlaylistFileResult: MethodChannel.Result? = null
     private val torrentExecutor = Executors.newSingleThreadExecutor()
+    private val secretVaultExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var torrentEngine: EmbeddedTorrentEngine? = null
 
     private fun engine(): EmbeddedTorrentEngine {
@@ -160,7 +160,7 @@ class MainActivity : FlutterActivity() {
                         "Native startPlayback failed: ${error.javaClass.simpleName}: ${error.message ?: "No error message."}"
                     )
                 }.onFailure { captureError ->
-                    Log.w("MovieBoxTorrent", "Could not save start failure diagnostics", captureError)
+                    PlaybackSafeLog.warn("MovieBoxTorrent", "Could not save start failure diagnostics", captureError)
                 }
                 runOnUiThread {
                     result.error("TORRENT_PLAYBACK_FAILED", error.message ?: "Torrent playback failed.", null)
@@ -207,6 +207,42 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "moviebox_nexus/secret_vault"
+        ).setMethodCallHandler { call, result ->
+            val key = call.argument<String>("key")
+            if (key.isNullOrBlank()) {
+                result.error("VAULT_INVALID_KEY", "A secure-storage key is required.", null)
+                return@setMethodCallHandler
+            }
+            secretVaultExecutor.execute {
+                try {
+                    when (call.method) {
+                        "read" -> {
+                            val value = KeystoreSecretVault.read(noBackupFilesDir, key)
+                            runOnUiThread { result.success(value) }
+                        }
+                        "write" -> {
+                            val value = call.argument<String>("value")
+                            if (value == null) runOnUiThread { result.error("VAULT_INVALID_VALUE", "A secure-storage value is required.", null) }
+                            else {
+                                KeystoreSecretVault.write(noBackupFilesDir, key, value)
+                                runOnUiThread { result.success(true) }
+                            }
+                        }
+                        "delete" -> {
+                            KeystoreSecretVault.delete(noBackupFilesDir, key)
+                            runOnUiThread { result.success(true) }
+                        }
+                        else -> runOnUiThread { result.notImplemented() }
+                    }
+                } catch (_: Throwable) {
+                    runOnUiThread { result.error("VAULT_OPERATION_FAILED", "Secure local storage operation failed.", null) }
+                }
+            }
+        }
+
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "moviebox_nexus/display"

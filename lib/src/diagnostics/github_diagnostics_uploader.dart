@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:moviebox_nexus/src/platform/keystore_secret_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -14,11 +14,11 @@ import 'package:url_launcher/url_launcher.dart';
 class GitHubDiagnosticsUploader {
   GitHubDiagnosticsUploader({
     http.Client? client,
-    FlutterSecureStorage? storage,
+    SecretStorage? storage,
     String? clientId,
     String? repository,
   }) : _client = client ?? http.Client(),
-       _storage = storage ?? const FlutterSecureStorage(),
+       _storage = storage ?? KeystoreSecretStorage(),
        _clientId =
            clientId ??
            const String.fromEnvironment('MOVIEBOX_GITHUB_APP_CLIENT_ID'),
@@ -40,7 +40,8 @@ class GitHubDiagnosticsUploader {
       'moviebox.github.uploaded_report_ids';
 
   final http.Client _client;
-  final FlutterSecureStorage _storage;
+  final SecretStorage _storage;
+  Future<void>? _legacyMigration;
   final String _clientId;
   final String _repository;
 
@@ -66,12 +67,23 @@ class GitHubDiagnosticsUploader {
     return validOwner && validRepository;
   }
 
-  Future<bool> get hasStoredAuthorization async =>
-      (await _storage.read(key: _refreshTokenKey)) != null ||
-      (await _storage.read(key: _accessTokenKey)) != null;
+  Future<bool> get hasStoredAuthorization async {
+    await _migrateLegacyStorage();
+    return (await _storage.read(key: _refreshTokenKey)) != null ||
+        (await _storage.read(key: _accessTokenKey)) != null;
+  }
+
+  Future<void> _migrateLegacyStorage() => _legacyMigration ??= Future.wait([
+    _storage.migrateLegacyKey(_accessTokenKey),
+    _storage.migrateLegacyKey(_refreshTokenKey),
+    _storage.migrateLegacyKey(_accessExpiryKey),
+    _storage.migrateLegacyKey(_uploadedReportIdsKey),
+  ]).then((_) {});
+
 
   Future<GitHubDeviceFlowChallenge> beginAuthorization() async {
     _requireConfiguration();
+    await _migrateLegacyStorage();
     final response = await _client
         .post(
           Uri.parse(_deviceCodeUrl),
@@ -177,6 +189,7 @@ class GitHubDiagnosticsUploader {
     required String reportJson,
   }) async {
     _requireConfiguration();
+    await _migrateLegacyStorage();
     if (!RegExp(r'^failure-\d+-[0-9a-fA-F-]{36}\.json$').hasMatch(reportId)) {
       throw StateError('Invalid local diagnostic report identifier.');
     }
@@ -402,7 +415,7 @@ class GitHubDiagnosticsUploader {
         caseSensitive: false,
       ),
       RegExp(
-        r'\b(?:token|authorization|password|secret|api[_-]?key)\s*[:=]\s*[^\s,;]+',
+        r'(?<![A-Za-z0-9])(?:access[_-]?token|refresh[_-]?token|token|authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*[^\s,;]+',
         caseSensitive: false,
       ),
     ];

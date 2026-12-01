@@ -1,5 +1,7 @@
 package com.moviebox.nexus
 
+import android.util.Log
+
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -166,8 +168,16 @@ internal object PlaybackDiagnosticRedactor {
         value = value.replace(Regex("""\b[a-fA-F0-9]{40}\b"""), "<redacted-infohash>")
         value = value.replace(Regex("""(?i)\b[A-Z2-7]{32}\b"""), "<redacted-infohash>")
         value = value.replace(
-            Regex("""(?i)\b(token|authorization|api[_-]?key|password|secret)\s*[:=]\s*(?:Bearer\s+)?[^,\s;&]+"""),
+            Regex("""(?i)(?<![A-Za-z0-9])((?:access|refresh)[_-]?token|token|authorization|api[_-]?key|password|passwd|pass|username|user|secret|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*(?:Bearer\s+)?[^,\s;&]+"""),
             "$1=<redacted>"
+        )
+        value = value.replace(
+            Regex("""(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"""),
+            "<redacted-bearer>"
+        )
+        value = value.replace(
+            Regex("""(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])"""),
+            "<redacted-token>"
         )
         value = value.replace(
             Regex("""(?i)(?<![0-9a-f:])(?:(?:[0-9a-f]{1,4}:){1,7}|:)(?::[0-9a-f]{1,4}){1,7}(?![0-9a-f:])|(?<![0-9a-f:])::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}(?![0-9a-f:])"""),
@@ -183,4 +193,27 @@ internal object PlaybackDiagnosticRedactor {
         )
         return value.take(320)
     }
+}
+
+/// All Android log messages are sanitized before reaching logcat. Throwable
+/// objects are deliberately not attached because their stack traces can contain
+/// provider URLs, private file paths, or source identifiers.
+internal object PlaybackSafeLog {
+    private fun safeMessage(message: String, error: Throwable?): String {
+        val detail = if (error == null) {
+            message
+        } else {
+            "$message: ${error.javaClass.simpleName}: ${error.message ?: "No error message."}"
+        }
+        return PlaybackDiagnosticRedactor.sanitize(detail)
+    }
+
+    fun info(tag: String, message: String, error: Throwable? = null): Int =
+        Log.i(tag, safeMessage(message, error))
+
+    fun warn(tag: String, message: String, error: Throwable? = null): Int =
+        Log.w(tag, safeMessage(message, error))
+
+    fun error(tag: String, message: String, error: Throwable? = null): Int =
+        Log.e(tag, safeMessage(message, error))
 }

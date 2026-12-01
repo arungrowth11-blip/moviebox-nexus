@@ -86,8 +86,12 @@ def main() -> int:
         raise SystemExit("Release APK must accept the private diagnostic GitHub App configuration.")
     if "--dart-define" not in release:
         raise SystemExit("Private diagnostics GitHub App values are not compiled into the release APK.")
-    if "flutter_secure_storage: ^10.3.4" not in Path("pubspec.yaml").read_text(encoding="utf-8"):
-        raise SystemExit("Private diagnostics OAuth tokens must use Android encrypted storage.")
+    if not Path("native/android/KeystoreSecretVault.kt").is_file():
+        raise SystemExit("Android Keystore-backed no-backup secret vault is missing.")
+    if "moviebox_nexus/secret_vault" not in Path("native/android/MainActivity.kt").read_text(encoding="utf-8"):
+        raise SystemExit("Native Keystore secret-vault channel is missing.")
+    if "KeystoreSecretStorage" not in Path("lib/src/diagnostics/github_diagnostics_uploader.dart").read_text(encoding="utf-8"):
+        raise SystemExit("Diagnostics OAuth tokens are not wired to the Keystore vault.")
 
     expected_signing_sha256 = "6588a39dd9b56035c9ba957e243da9e156437e57aafea9a1acf92877544c9d2f"
     required_signing = (
@@ -148,6 +152,7 @@ def main() -> int:
 
     for required_file in (
         "native/android/PlaybackDiagnosticStore.kt",
+        "native/android/KeystoreSecretVault.kt",
         "native/android-test/PlaybackDiagnosticStoreTest.kt",
         "scripts/sanitize_ci_diagnostics.py",
         "scripts/test_sanitize_ci_diagnostics.py",

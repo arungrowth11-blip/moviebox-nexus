@@ -14,7 +14,7 @@ REDACTIONS = (
     (re.compile(r"""(?i)magnet:\?[^\s"'<>]+"""), "<redacted-magnet>"),
     (re.compile(r"""(?i)\b(?:https?|udp)://[^\s"'<>]+"""), "<redacted-url>"),
     (
-        re.compile(r"""(?i)(["']?(?:token|authorization|api[_-]?key|password|secret)["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s"',;}]+"""),
+        re.compile(r"""(?i)(["']?(?:access[_-]?token|refresh[_-]?token|token|authorization|api[_-]?key|password|passwd|pass|username|user|secret|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s"',;}]+"""),
         r"\1<redacted>",
     ),
     (re.compile(r"""\b[a-fA-F0-9]{40}\b"""), "<redacted-infohash>"),

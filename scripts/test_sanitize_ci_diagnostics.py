@@ -23,7 +23,20 @@ class SanitizerTests(unittest.TestCase):
             self.assertNotIn(secret, safe)
         self.assertIn("<redacted", safe)
 
-    def test_redacts_lowercase_base32_ipv6_and_android_storage_aliases(self) -> None:
+    def test_redacts_subscription_credentials_and_token_forms(self) -> None:
+        raw = ("access_token=private-access refresh_token=private-refresh "
+               "username=private-user pass=private-pass sessionid=private-session "
+               "subscription=private-subscription sig=private-sig hmac=private-hmac "
+               "Bearer standalone-private-bearer "
+               "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue")
+        safe = sanitize_line(raw)
+        for secret in ("private-access","private-refresh","private-user","private-pass",
+                       "private-session","private-subscription","private-sig","private-hmac",
+                       "standalone-private-bearer",
+                       "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue"):
+            self.assertNotIn(secret, safe)
+
+    def test_redacts_lowercase_base32_ipv6_and_android_storage_aliases(self) -> None
         lower_base32_hash = "c" * 32
         ipv6 = "2001:db8::1"
         raw = (

@@ -193,4 +193,14 @@ class PlaybackDiagnosticStoreTest {
             root.deleteRecursively()
         }
     }
+    @Test
+    fun redactsAccessAndRefreshTokenKeys() {
+        val raw = "access_token=private-access refresh_token=private-refresh " +
+            "access-token=private-dash refresh-token=private-dash"
+        val safe = PlaybackDiagnosticRedactor.sanitize(raw)
+        listOf("private-access", "private-refresh", "private-dash").forEach {
+            assertFalse(safe.contains(it))
+        }
+        assertTrue(safe.contains("<redacted>"))
+    }
 }
