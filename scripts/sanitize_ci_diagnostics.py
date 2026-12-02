@@ -11,10 +11,13 @@ MAX_OUTPUT_BYTES = 64 * 1024
 MAX_SELECTED_LINES = 200
 
 REDACTIONS = (
+    # Consume the complete physical Cookie/Set-Cookie header, not only the
+    # first semicolon-delimited cookie pair.
+    (re.compile(r"""(?i)\b(?:cookie|set-cookie)\b[^\r\n]*"""), "<redacted-cookie-header>"),
     (re.compile(r"""(?i)magnet:\?[^\s"'<>]+"""), "<redacted-magnet>"),
     (re.compile(r"""(?i)\b(?:https?|udp)://[^\s"'<>]+"""), "<redacted-url>"),
     (
-        re.compile(r"""(?i)(["']?(?:access[_-]?token|refresh[_-]?token|token|authorization|proxy-authorization|cookie|set-cookie|api[_-]?key|password|passwd|pass|secret|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)["']?\s*[:=]\s*["']?)(?:(?:Bearer|Basic)\s+)?[^\s"',;}]+"""),
+        re.compile(r"""(?i)(["']?(?:access[_-]?token|refresh[_-]?token|drm[_-]?(?:license|licence|token|secret|key)|license(?:[_-]?key)?|licence(?:[_-]?key)?|token|authorization|proxy-authorization|api[_-]?key|password|passwd|pass|secret|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)["']?\s*[:=]\s*["']?)(?:(?:Bearer|Basic)\s+)?[^\s"',;}]+"""),
         r"\1<redacted>",
     ),
     (re.compile(r"""(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"""), "Bearer <redacted>"),
