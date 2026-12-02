@@ -461,12 +461,15 @@ void main() {
   );
 
   testWidgets(
-    'real seeded magnet resolves metadata, streams pieces, serves seek ranges and prepares in Media3',
+    'real seeded torrent metadata connects to its explicit peer, streams pieces and prepares in Media3',
     (tester) async {
       const infoHash = String.fromEnvironment('MOVIEBOX_TEST_INFO_HASH');
       const peerEndpoint = String.fromEnvironment(
         'MOVIEBOX_TEST_PEER',
         defaultValue: '10.0.2.2:6881',
+      );
+      const torrentFileBase64 = String.fromEnvironment(
+        'MOVIEBOX_TEST_TORRENT_BASE64',
       );
       const expectedFirstHex = String.fromEnvironment(
         'MOVIEBOX_TEST_FIRST_HEX',
@@ -475,6 +478,8 @@ void main() {
 
       expect(infoHash, matches(RegExp(r'^[a-f0-9]{40}$')));
       expect(peerEndpoint, '10.0.2.2:6881');
+      expect(torrentFileBase64, isNotEmpty);
+      expect(torrentFileBase64.length, lessThanOrEqualTo(350000));
       expect(expectedFirstHex, hasLength(32));
       expect(expectedSeekHex, hasLength(32));
 
@@ -499,6 +504,7 @@ void main() {
               'infoHash': infoHash,
               'title': 'MovieBox Nexus local seeded playback QA',
               'peerEndpoint': peerEndpoint,
+              'torrentFileBase64': torrentFileBase64,
             },
           )
           .timeout(const Duration(seconds: 10));

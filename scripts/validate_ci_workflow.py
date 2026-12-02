@@ -142,7 +142,7 @@ def main() -> int:
     )[0]
     if "dart format --output=none --set-exit-if-changed lib test integration_test" not in formatter_step:
         raise SystemExit("The exact-head Dart formatter gate must be non-mutating.")
-    if re.search(r"(?m)^\\s+dart format lib test integration_test\\s*$", formatter_step):
+    if re.search(r"(?m)^\s+dart format lib test integration_test\s*$", formatter_step):
         raise SystemExit("The formatter gate must not rewrite the checked-out source before tests.")
 
     if "firstWindowDrawn=true" in verify:

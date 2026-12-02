@@ -107,6 +107,9 @@ class MainActivity : FlutterActivity() {
         val octets = match.groupValues[1].split(".").mapNotNull { it.toIntOrNull() }
         val port = match.groupValues[2].toIntOrNull() ?: return null
         if (octets.size != 4 || octets.any { it !in 0..255 } || port !in 1..65535) return null
+        // The debug-only deterministic CI peer is the Android emulator's host alias.
+        // Do not let this test hook connect to arbitrary endpoints.
+        if (value != "10.0.2.2:6881") return null
         return value
     }
 
@@ -118,6 +121,23 @@ class MainActivity : FlutterActivity() {
         val infoHash = call.argument<String>("infoHash")
         val title = call.argument<String>("title") ?: "MovieBox Nexus stream"
         val fileIdx = call.argument<Number>("fileIdx")?.toInt()?.takeIf { it >= 0 }
+        val testTorrentFileBytes = if (testPeerEndpoint != null) {
+            val encoded = call.argument<String>("torrentFileBase64")?.trim()
+            if (encoded.isNullOrEmpty() || encoded.length > 350_000) {
+                result.error("INVALID_TEST_TORRENT", "A bounded CI torrent metadata payload is required.", null)
+                return
+            }
+            val decoded = runCatching {
+                android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+            }.getOrNull()
+            if (decoded == null || decoded.isEmpty() || decoded.size > 256 * 1024) {
+                result.error("INVALID_TEST_TORRENT", "The CI torrent metadata payload is invalid or too large.", null)
+                return
+            }
+            decoded
+        } else {
+            null
+        }
         val trackers = call.argument<List<String>>("trackers") ?: emptyList()
         val rawSources = call.argument<List<*>>("sources") ?: emptyList<Any?>()
         val sourceHashPattern = Regex("^(?:[a-fA-F0-9]{40}|[a-zA-Z2-7]{32})$")
@@ -151,7 +171,8 @@ class MainActivity : FlutterActivity() {
                     fileIdx,
                     trackers,
                     testPeerEndpoint,
-                    additionalSources
+                    additionalSources,
+                    testTorrentFileBytes
                 )
                 runOnUiThread { result.success(url) }
             } catch (error: Throwable) {

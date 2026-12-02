@@ -5,8 +5,10 @@ import android.webkit.MimeTypeMap
 import com.frostwire.jlibtorrent.AlertListener
 import com.frostwire.jlibtorrent.Priority
 import com.frostwire.jlibtorrent.SessionManager
+import com.frostwire.jlibtorrent.TcpEndpoint
 import com.frostwire.jlibtorrent.TorrentFlags
 import com.frostwire.jlibtorrent.TorrentHandle
+import com.frostwire.jlibtorrent.TorrentInfo
 import com.frostwire.jlibtorrent.alerts.Alert
 import com.frostwire.jlibtorrent.alerts.AlertType
 import com.frostwire.jlibtorrent.alerts.ReadPieceAlert
@@ -407,10 +409,29 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
         fileIdx: Int?,
         suppliedTrackers: List<String> = emptyList(),
         testPeerEndpoint: String? = null,
-        additionalSources: List<TorrentSourceCandidate> = emptyList()
+        additionalSources: List<TorrentSourceCandidate> = emptyList(),
+        testTorrentFileBytes: ByteArray? = null
     ): String {
         initialize()
         val hashHex = normalizeInfoHash(infoHash)
+        val testTorrentInfo = testTorrentFileBytes?.let { bytes ->
+            require(testPeerEndpoint == "10.0.2.2:6881") {
+                "CI torrent metadata is accepted only for the fixed emulator-host test peer."
+            }
+            require(bytes.isNotEmpty() && bytes.size <= 256 * 1024) {
+                "CI torrent metadata exceeds the bounded test payload limit."
+            }
+            val info = TorrentInfo(bytes)
+            require(info.isValid()) { "CI torrent metadata is invalid." }
+            val embeddedHash = info.infoHashV1()?.toHex()?.lowercase(Locale.US)
+            require(embeddedHash == hashHex) {
+                "CI torrent metadata does not match the requested info hash."
+            }
+            info
+        }
+        require((testPeerEndpoint == null) == (testTorrentInfo == null)) {
+            "The debug peer test requires both a fixed peer endpoint and matching torrent metadata."
+        }
         val seenHashes = linkedSetOf(hashHex)
         val safeAdditionalSources = additionalSources.mapNotNull { source ->
             val normalized = runCatching { normalizeInfoHash(source.infoHash) }.getOrNull() ?: return@mapNotNull null
@@ -487,24 +508,27 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                         append("&tr=")
                         append(URLEncoder.encode(tracker, "UTF-8"))
                     }
-                    // Debug-only CI hook: x.pe supplies a direct peer endpoint,
-                    // so metadata and pieces can be tested without public trackers
-                    // or an unpredictable Internet swarm.
-                    if (testPeerEndpoint != null) {
-                        append("&x.pe=")
-                        // BEP 9 defines x.pe as a literal host:port token. libtorrent parses
-                        // this value directly as an endpoint and does not URL-decode it;
-                        // encoding the colon makes the peer silently disappear.
-                        append(testPeerEndpoint)
-                    }
                 }
 
                 // Keep libtorrent auto-managed but do not force sequential mode:
                 // first-frame startup and distant seeks explicitly reprioritize
                 // the viewer's requested piece via piecePriority/deadlines below.
                 val flags = TorrentFlags.AUTO_MANAGED
-                manager.download(magnet, saveDir, flags)
-                recordDiagnosticEvent("magnet_submitted", mapOf("trackerCount" to trackers.size))
+                if (testTorrentInfo != null) {
+                    val peerParts = requireNotNull(testPeerEndpoint).split(":", limit = 2)
+                    val initialPeers = listOf(TcpEndpoint(peerParts[0], peerParts[1].toInt()))
+                    // The CI-only fixture supplies verified .torrent metadata and an
+                    // explicit initial peer. This avoids relying on magnet x.pe parsing,
+                    // DHT or public tracker discovery for deterministic emulator tests.
+                    manager.download(testTorrentInfo, saveDir, null, null, initialPeers, flags)
+                    recordDiagnosticEvent(
+                        "test_torrent_metadata_submitted",
+                        mapOf("initialPeerCount" to initialPeers.size)
+                    )
+                } else {
+                    manager.download(magnet, saveDir, flags)
+                    recordDiagnosticEvent("magnet_submitted", mapOf("trackerCount" to trackers.size))
+                }
 
                 val deadline = System.currentTimeMillis() + METADATA_TIMEOUT_MS
                 var torrentHandle: TorrentHandle? = null
