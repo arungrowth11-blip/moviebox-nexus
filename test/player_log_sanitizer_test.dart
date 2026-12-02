@@ -37,7 +37,10 @@ void main() {
       final result = sanitizeMovieBoxLogMessage(
         'username=private-user pass=private-pass sig=private-signature '
         'hmac=private-hmac sessionid=private-session '
-        'subscription=private-subscription access_token=private-access refresh_token=private-refresh Bearer $bearer $jwt',
+        'subscription=private-subscription access_token=private-access '
+        'refresh_token=private-refresh Cookie: session=private-cookie '
+        'Set-Cookie: refresh=private-set-cookie '
+        'Proxy-Authorization: Basic private-proxy-auth Bearer $bearer $jwt',
       );
       for (final secret in [
         'private-user',
@@ -48,6 +51,9 @@ void main() {
         'private-subscription',
         'private-access',
         'private-refresh',
+        'private-cookie',
+        'private-set-cookie',
+        'private-proxy-auth',
         bearer,
         jwt,
       ]) {
