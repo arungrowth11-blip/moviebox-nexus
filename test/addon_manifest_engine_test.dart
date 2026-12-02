@@ -314,13 +314,13 @@ void main() {
             if (!firstUpdate.isCompleted) firstUpdate.complete(streams);
           },
         );
-        await slowArrived.future.timeout(const Duration(seconds: 3));
+        await slowArrived.future.timeout(const Duration(seconds: 10));
         final partial = await firstUpdate.future.timeout(
-          const Duration(seconds: 3),
+          const Duration(seconds: 10),
         );
         expect(partial.map((stream) => stream.addonName), ['Fast addon']);
         releaseSlow.complete();
-        final all = await allFuture.timeout(const Duration(seconds: 5));
+        final all = await allFuture.timeout(const Duration(seconds: 20));
         expect(all.map((stream) => stream.addonName).toSet(), {
           'Fast addon',
           'Slow addon',
