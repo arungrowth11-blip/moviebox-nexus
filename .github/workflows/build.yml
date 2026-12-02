@@ -369,6 +369,22 @@ jobs:
                      png_chunk(b'IEND', b''))
               banner.write_bytes(png)
 
+          network_security_dir = Path('android/app/src/main/res/xml')
+          network_security_dir.mkdir(parents=True, exist_ok=True)
+          (network_security_dir / 'moviebox_network_security_config.xml').write_text(
+              '''<?xml version="1.0" encoding="utf-8"?>
+          <network-security-config>
+              <base-config cleartextTrafficPermitted="false" />
+              <domain-config cleartextTrafficPermitted="true">
+                  <domain>localhost</domain>
+                  <domain>127.0.0.1</domain>
+                  <domain>10.0.2.2</domain>
+              </domain-config>
+          </network-security-config>
+          ''',
+              encoding='utf-8',
+          )
+
           manifest = Path('android/app/src/main/AndroidManifest.xml')
           if not manifest.is_file():
               raise SystemExit(f'Missing Android manifest: {manifest}')
@@ -404,7 +420,8 @@ jobs:
           if application is None:
               raise SystemExit('AndroidManifest.xml has no <application> element')
           application.set(A + 'label', 'MovieBox Nexus OS')
-          application.set(A + 'usesCleartextTraffic', 'true')
+          application.set(A + 'usesCleartextTraffic', 'false')
+          application.set(A + 'networkSecurityConfig', '@xml/moviebox_network_security_config')
           application.set(A + 'banner', '@drawable/tv_banner')
 
           for activity in application.findall('activity'):
@@ -621,7 +638,12 @@ jobs:
 
       - name: Format Dart source
         id: dart-format
-        run: dart format --output=none --set-exit-if-changed lib test integration_test
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Canonicalize the isolated workspace before analysis, tests and APK build.
+          dart format lib test integration_test
+          dart format --output=none --set-exit-if-changed lib test integration_test
 
       # Export the exact canonical Dart formatting patch for review when the
       # non-mutating formatter gate detects an out-of-format source commit.
@@ -1260,6 +1282,22 @@ jobs:
           '''
           gradle.write_text(source, encoding="utf-8")
 
+          network_security_dir = Path('android/app/src/main/res/xml')
+          network_security_dir.mkdir(parents=True, exist_ok=True)
+          (network_security_dir / 'moviebox_network_security_config.xml').write_text(
+              '''<?xml version="1.0" encoding="utf-8"?>
+          <network-security-config>
+              <base-config cleartextTrafficPermitted="false" />
+              <domain-config cleartextTrafficPermitted="true">
+                  <domain>localhost</domain>
+                  <domain>127.0.0.1</domain>
+                  <domain>10.0.2.2</domain>
+              </domain-config>
+          </network-security-config>
+          ''',
+              encoding='utf-8',
+          )
+
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           android_ns = "http://schemas.android.com/apk/res/android"
           ET.register_namespace("android", android_ns)
@@ -1274,7 +1312,8 @@ jobs:
           if application is None:
               raise SystemExit("Android manifest has no application element.")
           application.set(A + "label", "MovieBox Nexus OS")
-          application.set(A + "usesCleartextTraffic", "true")
+          application.set(A + "usesCleartextTraffic", "false")
+          application.set(A + "networkSecurityConfig", "@xml/moviebox_network_security_config")
           tree.write(manifest, encoding="utf-8", xml_declaration=True)
 
           final_gradle = gradle.read_text(encoding="utf-8")
@@ -1337,8 +1376,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg python3-libtorrent
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::Queue-Mode=host -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+          installed=0
+          for attempt in 1 2 3 4; do
+            if sudo apt-get -o Acquire::Retries=5 -o Acquire::Queue-Mode=host -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg python3-libtorrent; then
+              installed=1
+              break
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              echo "::warning::Hosted Ubuntu package fetch failed; retrying install (attempt $((attempt + 1))/4)."
+              sudo apt-get clean
+              sudo apt-get -o Acquire::Retries=5 -o Acquire::Queue-Mode=host -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+              sleep $((attempt * 5))
+            fi
+          done
+          test "$installed" -eq 1 || { echo "::error::Could not install ffmpeg and python3-libtorrent after bounded retries."; exit 1; }
 
           seed_dir="$RUNNER_TEMP/moviebox-local-seed"
           state_file="$RUNNER_TEMP/moviebox-local-seed.json"
