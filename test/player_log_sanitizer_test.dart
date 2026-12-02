@@ -18,6 +18,7 @@ void main() {
         'magnet:?xt=urn:btih:0123456789012345678901234567890123456789 '
         'token=private 2001:db8:85a3::8a2e:370:7334 '
         '/data/user/0/com.moviebox.nexus/files/report.json '
+        '/storage/ABCD-1234/private-drm-license.bin '
         '192.0.2.10',
       );
       expect(result, isNot(contains('magnet:?')));
@@ -28,6 +29,7 @@ void main() {
       expect(result, isNot(contains('private')));
       expect(result, isNot(contains('2001:db8')));
       expect(result, isNot(contains('/data/user')));
+      expect(result, isNot(contains('/storage/ABCD-1234')));
       expect(result, isNot(contains('192.0.2.10')));
     });
 
@@ -39,8 +41,11 @@ void main() {
         'hmac=private-hmac sessionid=private-session '
         'subscription=private-subscription access_token=private-access '
         'refresh_token=private-refresh Cookie: session=private-cookie '
-        'Set-Cookie: refresh=private-set-cookie '
-        'Proxy-Authorization: Basic private-proxy-auth Bearer $bearer $jwt',
+        'Set-Cookie: refresh=private-set-cookie; HttpOnly; Secure '
+        'Cookie: sid=private-cookie-two; auth=private-cookie-three '
+        'Proxy-Authorization: Basic private-proxy-auth '
+        'X-DRM-License: private-license-secret '
+        'Licence-Key: private-licence-key Bearer $bearer $jwt',
       );
       for (final secret in [
         'private-user',
@@ -54,6 +59,10 @@ void main() {
         'private-cookie',
         'private-set-cookie',
         'private-proxy-auth',
+        'private-cookie-two',
+        'private-cookie-three',
+        'private-license-secret',
+        'private-licence-key',
         bearer,
         jwt,
       ]) {
