@@ -6,6 +6,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moviebox_nexus/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+Future<T> _runWithRealHttpClient<T>(
+  Future<T> Function() action,
+) {
+  return HttpOverrides.runZoned(
+    action,
+    createHttpClient: (_) => HttpClient(),
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const secretVaultChannel = MethodChannel('moviebox_nexus/secret_vault');
@@ -80,6 +89,7 @@ void main() {
   test(
     'Keystore-backed URL and imported-file playlists load independently and deduplicate',
     () async {
+      await _runWithRealHttpClient(() async {
       const localContents = '#EXTM3U\n'
           '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\n'
           'https://local.example.test/news.m3u8\n';
@@ -138,6 +148,7 @@ void main() {
         engine.close();
         await server.close(force: true);
       }
+      });
     },
   );
 
@@ -443,6 +454,7 @@ void main() {
   test(
     'Live TV failover validates the HLS segment and forwards provider headers',
     () async {
+      await _runWithRealHttpClient(() async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final baseUrl = 'http://127.0.0.1:' + server.port.toString();
       server.listen((request) async {
@@ -529,6 +541,7 @@ void main() {
         engine.close();
         await server.close(force: true);
       }
+      });
     },
   );
 
@@ -575,6 +588,7 @@ void main() {
   test(
     'direct stream probe accepts HLS and rejects blocked HTML endpoints',
     () async {
+      await _runWithRealHttpClient(() async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
         final response = request.response;
@@ -633,6 +647,7 @@ void main() {
         engine.close();
         await server.close(force: true);
       }
+      });
     },
   );
 
@@ -676,6 +691,7 @@ void main() {
   test(
     'Stremio magnet tracker hints survive manifest-based stream routing',
     () async {
+      await _runWithRealHttpClient(() async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final requestedPaths = <String>[];
       server.listen((request) async {
@@ -750,6 +766,7 @@ void main() {
         engine.close();
         await server.close(force: true);
       }
+      });
     },
   );
 }
