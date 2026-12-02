@@ -348,7 +348,7 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
         if (authorization.isNotEmpty) 'authorization': authorization,
         if (cookie.isNotEmpty) 'cookie': cookie,
         if (epgUrl.isNotEmpty) 'epgUrl': epgUrl,
-        'providerAuthenticated': authenticated.toString(),
+        'providerAuthenticated': 'false',
         'accessState': authenticated ? 'paid_subscription_pending' : 'community_unverified',
         if (healthScore.isNotEmpty) 'healthScore': healthScore,
       });
@@ -1582,17 +1582,48 @@ class CatalogEngine {
     return bytes;
   }
 
-  /// Validate a Live TV URL at the media level. For HLS this follows a master
-  /// playlist to a media playlist, then fetches the first actual segment.
-  /// A reachable #EXTM3U manifest alone is not treated as a playable channel.
+  static bool _sameStreamOrigin(Uri a, Uri b) =>
+      a.scheme.toLowerCase() == b.scheme.toLowerCase() &&
+      a.host.toLowerCase() == b.host.toLowerCase() &&
+      a.port == b.port;
+
+  static Map<String, String> _headersForStreamTarget(
+    Uri source,
+    Uri target,
+    Map<String, String> headers,
+  ) {
+    if (_sameStreamOrigin(source, target)) {
+      return Map<String, String>.from(headers);
+    }
+    const sensitive = <String>{
+      'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'referer',
+    };
+    return <String, String>{
+      for (final entry in headers.entries)
+        if (!sensitive.contains(entry.key.toLowerCase())) entry.key: entry.value,
+    };
+  }
+
+  static bool _isAllowedCleartextProbe(Uri uri) =>
+      uri.scheme.toLowerCase() == 'http' &&
+      const <String>{'localhost', '127.0.0.1', '10.0.2.2'}.contains(uri.host);
+
+  /// Validate a Live TV URL at the media level. Redirects are followed manually
+  /// and credential headers never cross an origin boundary or TLS downgrade.
   Future<bool> _probeLiveTvUrl(
     Uri uri, {
     int depth = 0,
+    int redirectDepth = 0,
     Map<String, String> headers = const <String, String>{},
   }) async {
-    if (depth > 2 || !{'http', 'https'}.contains(uri.scheme)) return false;
+    if (depth > 2 ||
+        redirectDepth > 3 ||
+        !(uri.scheme.toLowerCase() == 'https' || _isAllowedCleartextProbe(uri)) ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty) return false;
     try {
       final request = http.Request('GET', uri)
+        ..followRedirects = false
         ..headers.addAll(headers)
         ..headers['Range'] = 'bytes=0-65535'
         ..headers['Accept'] = '*/*'
@@ -1600,6 +1631,18 @@ class CatalogEngine {
       final response = await _client
           .send(request)
           .timeout(const Duration(seconds: 5));
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        final location = response.headers['location'];
+        await response.stream.listen((_) {}).cancel();
+        if (location == null || redirectDepth >= 3) return false;
+        final target = uri.resolve(location);
+        return _probeLiveTvUrl(
+          target,
+          depth: depth,
+          redirectDepth: redirectDepth + 1,
+          headers: _headersForStreamTarget(uri, target, headers),
+        );
+      }
       if (response.statusCode != 200 && response.statusCode != 206) {
         await response.stream.listen((_) {}).cancel();
         return false;
@@ -1652,10 +1695,11 @@ class CatalogEngine {
         if (variant != null) break;
       }
       if (variant != null) {
-        return await _probeLiveTvUrl(
-          finalUri.resolve(variant),
+        final variantUri = finalUri.resolve(variant);
+        return _probeLiveTvUrl(
+          variantUri,
           depth: depth + 1,
-          headers: headers,
+          headers: _headersForStreamTarget(finalUri, variantUri, headers),
         );
       }
 
@@ -1679,10 +1723,11 @@ class CatalogEngine {
         }
       }
       if (segment == null) return false;
-      return await _probeLiveTvUrl(
-        finalUri.resolve(segment),
+      final segmentUri = finalUri.resolve(segment);
+      return _probeLiveTvUrl(
+        segmentUri,
         depth: depth + 1,
-        headers: headers,
+        headers: _headersForStreamTarget(finalUri, segmentUri, headers),
       );
     } catch (_) {
       return false;
@@ -1743,29 +1788,50 @@ class CatalogEngine {
 
   /// Loads user-added remote playlists and imported files. One failed source
   /// never prevents the built-in or other user playlists from loading.
-  Future<List<Map<String, String>>> attachDeclaredEpg(List<Map<String, String>> channels) async {
-    final urls=channels.map((c)=>(c['epgUrl']??'').trim()).where((u)=>u.isNotEmpty).toSet().take(2);
-    if(urls.isEmpty)return channels;
-    final guides=<String,Map<String,String>>{};
+  Future<List<Map<String, String>>> attachDeclaredEpg(
+    List<Map<String, String>> channels,
+  ) async {
+    final urls = channels.expand((channel) => (channel['epgUrl'] ?? '').split(','))
+        .map((value) => value.trim()).where((value) => value.isNotEmpty)
+        .toSet().take(4);
+    if (urls.isEmpty) return channels;
+    final guides = <String, Map<String, String>>{};
     await Future.wait(urls.map((raw) async {
-      final uri=Uri.tryParse(raw);
-      if(uri==null||uri.scheme.toLowerCase()!='https'||!uri.hasAuthority||uri.host.isEmpty)return;
+      final uri = Uri.tryParse(raw);
+      if (uri == null || uri.scheme.toLowerCase() != 'https' ||
+          !uri.hasAuthority || uri.host.isEmpty) return;
       try {
-        final response=await _client.get(uri,headers:const {'Accept':'application/xml,text/xml'})
-          .timeout(const Duration(seconds:7));
-        if(response.statusCode!=200||response.bodyBytes.length>5*1024*1024)return;
-        guides.addAll(parseXmlTvNowNext(response.body));
+        final response = await _client.get(
+          uri,
+          headers: const {'Accept': 'application/xml,text/xml'},
+        ).timeout(const Duration(seconds: 7));
+        if (response.statusCode != 200 ||
+            response.bodyBytes.length > 5 * 1024 * 1024) return;
+        var xmlBytes = response.bodyBytes;
+        if (xmlBytes.length >= 2 && xmlBytes[0] == 0x1f && xmlBytes[1] == 0x8b) {
+          final expanded = <int>[];
+          await for (final chunk in Stream<List<int>>.value(xmlBytes).transform(gzip.decoder)) {
+            expanded.addAll(chunk);
+            if (expanded.length > 10 * 1024 * 1024) return;
+          }
+          xmlBytes = expanded;
+        }
+        if (xmlBytes.length > 10 * 1024 * 1024) return;
+        guides.addAll(parseXmlTvNowNext(
+          utf8.decode(xmlBytes, allowMalformed: false),
+        ));
       } catch (_) {}
     }));
     return channels.map((channel) {
-      final id=(channel['sourceId']??channel['id']??'').trim();
-      final guide=guides[id];
-      if(guide==null)return channel;
-      return <String,String>{...channel,
-        if((guide['now']??'').isNotEmpty)'nowProgramme':guide['now']!,
-        if((guide['next']??'').isNotEmpty)'nextProgramme':guide['next']!,
+      final id = (channel['sourceId'] ?? channel['id'] ?? '').trim();
+      final guide = guides[id];
+      if (guide == null) return channel;
+      return <String, String>{
+        ...channel,
+        if ((guide['now'] ?? '').isNotEmpty) 'nowProgramme': guide['now']!,
+        if ((guide['next'] ?? '').isNotEmpty) 'nextProgramme': guide['next']!,
       };
-    }).toList(growable:false);
+    }).toList(growable: false);
   }
 
   Future<List<Map<String, String>>> fetchUserLiveTvChannels(
@@ -1808,7 +1874,7 @@ class CatalogEngine {
             ...channel,
             'source':'My playlist · ' + source.name,
             'userPlaylistId':source.id,
-            'providerAuthenticated':authenticated.toString(),
+            'providerAuthenticated':'false',
             'accessState':authenticated ? 'paid_subscription_pending' : 'community_unverified',
           };
         }).toList(growable:false);
@@ -4745,8 +4811,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         final workingUrl = (working['url'] ?? '').trim();
         if (workingUrl.isNotEmpty) {
           _channelStatusByUrl[workingUrl] =
-              working['providerAuthenticated'] == 'true'
-                  ? 'Playable with entitlement · authenticated provider and stream probe passed; territorial rights not independently verified'
+              working['accessState'] == 'paid_subscription_pending'
+                  ? 'Paid subscription source · stream reachable; provider entitlement not verified'
                   : 'Community/unverified · stream reachable; rights not verified';
         }
       }
@@ -4791,6 +4857,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         if ((working['cookie'] ?? '').isNotEmpty)
           'Cookie': working['cookie']!,
       };
+      final playbackUri = Uri.tryParse(working['url'] ?? '');
+      // Media3 reuses request headers for HLS variants and segments. Do not
+      // pass account/session values until a same-origin-only HLS data source
+      // is installed; the source remains available for provider handoff.
+      if (playbackUri?.path.toLowerCase().endsWith('.m3u8') == true) {
+        headers.removeWhere((key, _) => const {
+          'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'referer',
+        }.contains(key.toLowerCase()));
+      }
       widget.onPlay(
         working['name'] ?? channel['name'] ?? 'Live TV',
         working['url'] ?? '',
