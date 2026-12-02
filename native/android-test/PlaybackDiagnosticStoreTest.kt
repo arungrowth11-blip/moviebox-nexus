@@ -34,11 +34,16 @@ class PlaybackDiagnosticStoreTest {
 
     @Test
     fun diagnosticTextRedactsProviderAccountKeysAndSignatures() {
-        val raw = "username=private-user user=private-id pass=private-pass " +
-            "password=private-password sig=private-signature hmac=private-hmac " +
-            "sessionid=private-session subscription=private-subscription " +
-            "Cookie: session=private-cookie Set-Cookie: refresh=private-set-cookie " +
-            "Proxy-Authorization: Basic private-proxy-auth"
+        val raw = listOf(
+            "username=private-user user=private-id pass=private-pass",
+            "password=private-password sig=private-signature hmac=private-hmac",
+            "sessionid=private-session subscription=private-subscription",
+            "Cookie: sid=private-cookie; auth=private-cookie-two",
+            "Set-Cookie: refresh=private-set-cookie; HttpOnly; Secure",
+            "Proxy-Authorization: Basic private-proxy-auth",
+            "X-DRM-License: private-license-secret",
+            "Licence-Key: private-licence-key"
+        ).joinToString("\n")
 
         val safe = PlaybackDiagnosticRedactor.sanitize(raw)
 
@@ -52,8 +57,11 @@ class PlaybackDiagnosticStoreTest {
             "private-session",
             "private-subscription",
             "private-cookie",
+            "private-cookie-two",
             "private-set-cookie",
-            "private-proxy-auth"
+            "private-proxy-auth",
+            "private-license-secret",
+            "private-licence-key"
         ).forEach { secret -> assertFalse(safe.contains(secret)) }
         assertTrue(safe.contains("<redacted>"))
     }
