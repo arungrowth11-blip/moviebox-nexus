@@ -1789,7 +1789,6 @@ class CatalogEngine {
             candidate['providerCredentialEvidence'] == 'true',
         mediaProbePassed: checks[index],
         playbackCredentialSafe: candidate['providerPlaybackSafe'] == 'true',
-        playbackCredentialSafe: candidate['providerPlaybackSafe'] == 'true',
       );
       candidate['providerAuthenticated'] = entitlementVerified.toString();
       candidate['accessState'] = entitlementVerified
