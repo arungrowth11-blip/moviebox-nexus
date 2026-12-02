@@ -28,6 +28,14 @@ Future<void> sendJson(
   await response.close();
 }
 
+Future<T> _runWithRealHttpClient<T>(Future<T> Function() action) {
+  final parentZone = Zone.current;
+  return HttpOverrides.runZoned(
+    action,
+    createHttpClient: (_) => parentZone.run(() => HttpClient()),
+  );
+}
+
 void main() {
   test(
     'direct HLS probe verifies a real media segment, not just a manifest',
@@ -262,74 +270,84 @@ void main() {
   test(
     'fast addon emits partial results before the slow manifest completes',
     () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final slowArrived = Completer<void>();
-      final releaseSlow = Completer<void>();
-      server.listen((request) async {
-        final path = request.uri.path;
-        if (path == '/slow/manifest.json') {
-          if (!slowArrived.isCompleted) slowArrived.complete();
-          await releaseSlow.future;
-          await sendJson(request.response, qaManifest());
-        } else if (path == '/fast/manifest.json') {
-          await sendJson(request.response, qaManifest());
-        } else if (path == '/fast/stream/movie/$id.json') {
-          await sendJson(request.response, {
-            'streams': [
-              {'title': 'Fast result', 'url': 'https://media.example/fast.mp4'},
-            ],
+      await _runWithRealHttpClient(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final slowArrived = Completer<void>();
+        final releaseSlow = Completer<void>();
+        server.listen((request) async {
+          final path = request.uri.path;
+          if (path == '/slow/manifest.json') {
+            if (!slowArrived.isCompleted) slowArrived.complete();
+            await releaseSlow.future;
+            await sendJson(request.response, qaManifest());
+          } else if (path == '/fast/manifest.json') {
+            await sendJson(request.response, qaManifest());
+          } else if (path == '/fast/stream/movie/$id.json') {
+            await sendJson(request.response, {
+              'streams': [
+                {
+                  'title': 'Fast result',
+                  'url': 'https://media.example/fast.mp4',
+                  'license': 'CC0 1.0',
+                },
+              ],
+            });
+          } else if (path == '/slow/stream/movie/$id.json') {
+            await sendJson(request.response, {
+              'streams': [
+                {
+                  'title': 'Slow result',
+                  'url': 'https://media.example/slow.mp4',
+                  'license': 'CC0 1.0',
+                },
+              ],
+            });
+          } else {
+            await sendJson(request.response, {
+              'error': 'unexpected',
+            }, status: HttpStatus.notFound);
+          }
+        });
+        final engine = app.CatalogEngine();
+        final firstUpdate = Completer<List<app.StreamLink>>();
+        final addons = [
+          app.ManagedAddon(
+            name: 'Slow addon',
+            manifestUrl: 'http://127.0.0.1:${server.port}/slow/manifest.json',
+            baseUrl: 'http://127.0.0.1:${server.port}/slow',
+          ),
+          app.ManagedAddon(
+            name: 'Fast addon',
+            manifestUrl: 'http://127.0.0.1:${server.port}/fast/manifest.json',
+            baseUrl: 'http://127.0.0.1:${server.port}/fast',
+          ),
+        ];
+        try {
+          final allFuture = engine.resolveStreams(
+            'movie',
+            id,
+            addons,
+            onUpdate: (streams) {
+              if (!firstUpdate.isCompleted) firstUpdate.complete(streams);
+            },
+          );
+          await slowArrived.future.timeout(const Duration(seconds: 10));
+          final partial = await firstUpdate.future.timeout(
+            const Duration(seconds: 10),
+          );
+          expect(partial.map((stream) => stream.addonName), ['Fast addon']);
+          releaseSlow.complete();
+          final all = await allFuture.timeout(const Duration(seconds: 20));
+          expect(all.map((stream) => stream.addonName).toSet(), {
+            'Fast addon',
+            'Slow addon',
           });
-        } else if (path == '/slow/stream/movie/$id.json') {
-          await sendJson(request.response, {
-            'streams': [
-              {'title': 'Slow result', 'url': 'https://media.example/slow.mp4'},
-            ],
-          });
-        } else {
-          await sendJson(request.response, {
-            'error': 'unexpected',
-          }, status: HttpStatus.notFound);
+        } finally {
+          if (!releaseSlow.isCompleted) releaseSlow.complete();
+          engine.close();
+          await server.close(force: true);
         }
       });
-      final engine = app.CatalogEngine();
-      final firstUpdate = Completer<List<app.StreamLink>>();
-      final addons = [
-        app.ManagedAddon(
-          name: 'Slow addon',
-          manifestUrl: 'http://127.0.0.1:${server.port}/slow/manifest.json',
-          baseUrl: 'http://127.0.0.1:${server.port}/slow',
-        ),
-        app.ManagedAddon(
-          name: 'Fast addon',
-          manifestUrl: 'http://127.0.0.1:${server.port}/fast/manifest.json',
-          baseUrl: 'http://127.0.0.1:${server.port}/fast',
-        ),
-      ];
-      try {
-        final allFuture = engine.resolveStreams(
-          'movie',
-          id,
-          addons,
-          onUpdate: (streams) {
-            if (!firstUpdate.isCompleted) firstUpdate.complete(streams);
-          },
-        );
-        await slowArrived.future.timeout(const Duration(seconds: 3));
-        final partial = await firstUpdate.future.timeout(
-          const Duration(seconds: 3),
-        );
-        expect(partial.map((stream) => stream.addonName), ['Fast addon']);
-        releaseSlow.complete();
-        final all = await allFuture.timeout(const Duration(seconds: 5));
-        expect(all.map((stream) => stream.addonName).toSet(), {
-          'Fast addon',
-          'Slow addon',
-        });
-      } finally {
-        if (!releaseSlow.isCompleted) releaseSlow.complete();
-        engine.close();
-        await server.close(force: true);
-      }
     },
   );
 

@@ -369,6 +369,22 @@ jobs:
                      png_chunk(b'IEND', b''))
               banner.write_bytes(png)
 
+          network_security_dir = Path('android/app/src/main/res/xml')
+          network_security_dir.mkdir(parents=True, exist_ok=True)
+          (network_security_dir / 'moviebox_network_security_config.xml').write_text(
+              '''<?xml version="1.0" encoding="utf-8"?>
+          <network-security-config>
+              <base-config cleartextTrafficPermitted="false" />
+              <domain-config cleartextTrafficPermitted="true">
+                  <domain>localhost</domain>
+                  <domain>127.0.0.1</domain>
+                  <domain>10.0.2.2</domain>
+              </domain-config>
+          </network-security-config>
+          ''',
+              encoding='utf-8',
+          )
+
           manifest = Path('android/app/src/main/AndroidManifest.xml')
           if not manifest.is_file():
               raise SystemExit(f'Missing Android manifest: {manifest}')
@@ -404,7 +420,8 @@ jobs:
           if application is None:
               raise SystemExit('AndroidManifest.xml has no <application> element')
           application.set(A + 'label', 'MovieBox Nexus OS')
-          application.set(A + 'usesCleartextTraffic', 'true')
+          application.set(A + 'usesCleartextTraffic', 'false')
+          application.set(A + 'networkSecurityConfig', '@xml/moviebox_network_security_config')
           application.set(A + 'banner', '@drawable/tv_banner')
 
           for activity in application.findall('activity'):
@@ -621,7 +638,11 @@ jobs:
 
       - name: Format Dart source
         id: dart-format
-        run: dart format --output=none --set-exit-if-changed lib test integration_test
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Verify formatting without mutating the checked-out exact source head.
+          dart format --output=none --set-exit-if-changed lib test integration_test
 
       # Export the exact canonical Dart formatting patch for review when the
       # non-mutating formatter gate detects an out-of-format source commit.
@@ -1260,6 +1281,22 @@ jobs:
           '''
           gradle.write_text(source, encoding="utf-8")
 
+          network_security_dir = Path('android/app/src/main/res/xml')
+          network_security_dir.mkdir(parents=True, exist_ok=True)
+          (network_security_dir / 'moviebox_network_security_config.xml').write_text(
+              '''<?xml version="1.0" encoding="utf-8"?>
+          <network-security-config>
+              <base-config cleartextTrafficPermitted="false" />
+              <domain-config cleartextTrafficPermitted="true">
+                  <domain>localhost</domain>
+                  <domain>127.0.0.1</domain>
+                  <domain>10.0.2.2</domain>
+              </domain-config>
+          </network-security-config>
+          ''',
+              encoding='utf-8',
+          )
+
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           android_ns = "http://schemas.android.com/apk/res/android"
           ET.register_namespace("android", android_ns)
@@ -1274,7 +1311,8 @@ jobs:
           if application is None:
               raise SystemExit("Android manifest has no application element.")
           application.set(A + "label", "MovieBox Nexus OS")
-          application.set(A + "usesCleartextTraffic", "true")
+          application.set(A + "usesCleartextTraffic", "false")
+          application.set(A + "networkSecurityConfig", "@xml/moviebox_network_security_config")
           tree.write(manifest, encoding="utf-8", xml_declaration=True)
 
           final_gradle = gradle.read_text(encoding="utf-8")
@@ -1337,8 +1375,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg python3-libtorrent
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::Queue-Mode=host -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+          installed=0
+          for attempt in 1 2 3 4; do
+            if sudo apt-get -o Acquire::Retries=5 -o Acquire::Queue-Mode=host -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg python3-libtorrent; then
+              installed=1
+              break
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              echo "::warning::Hosted Ubuntu package fetch failed; retrying install (attempt $((attempt + 1))/4)."
+              sudo apt-get clean
+              sudo apt-get -o Acquire::Retries=5 -o Acquire::Queue-Mode=host -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+              sleep $((attempt * 5))
+            fi
+          done
+          test "$installed" -eq 1 || { echo "::error::Could not install ffmpeg and python3-libtorrent after bounded retries."; exit 1; }
 
           seed_dir="$RUNNER_TEMP/moviebox-local-seed"
           state_file="$RUNNER_TEMP/moviebox-local-seed.json"
@@ -1500,7 +1551,8 @@ jobs:
           }
 
           # Run a real libtorrent seeder on the runner host. The Android
-          # emulator reaches it at 10.0.2.2:6881 via the magnet x.pe extension.
+          # emulator receives its bounded .torrent metadata and connects to the
+          # runner-host seed using libtorrent's explicit initial-peer list.
           /usr/bin/python3 scripts/ci_seed_torrent.py \
             --video "$seed_dir/moviebox-ci-video.mp4" \
             --seed-dir "$seed_dir" \
@@ -1525,11 +1577,18 @@ jobs:
 
           info_hash="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["info_hash"])' "$state_file")"
           peer_endpoint="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["peer_endpoint"])' "$state_file")"
+          torrent_file="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["torrent_file"])' "$state_file")"
+          torrent_base64="$(base64 --wrap=0 "$torrent_file")"
+          if [ "${#torrent_base64}" -gt 350000 ]; then
+            echo "::error::CI torrent metadata exceeds the bounded transfer size."
+            exit 1
+          fi
           first_hex="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["first_hex"])' "$state_file")"
           seek_hex="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["seek_hex"])' "$state_file")"
 
           echo "MOVIEBOX_TEST_INFO_HASH=$info_hash" >> "$GITHUB_ENV"
           echo "MOVIEBOX_TEST_PEER=$peer_endpoint" >> "$GITHUB_ENV"
+          echo "MOVIEBOX_TEST_TORRENT_BASE64=$torrent_base64" >> "$GITHUB_ENV"
           echo "MOVIEBOX_TEST_FIRST_HEX=$first_hex" >> "$GITHUB_ENV"
           echo "MOVIEBOX_TEST_SEEK_HEX=$seek_hex" >> "$GITHUB_ENV"
           echo "MOVIEBOX_TEST_MP4_URL=http://10.0.2.2:18765/moviebox-ci-video.mp4" >> "$GITHUB_ENV"
@@ -1588,9 +1647,8 @@ jobs:
           }
           trap collect_moviebox_diagnostics EXIT
 
-          # Route emulator loopback peer traffic to the runner-host seeder.
-          adb reverse tcp:6881 tcp:6881
-          adb reverse --list
+          # The Android test uses the emulator's 10.0.2.2 host alias
+          # to connect directly to the runner-host libtorrent seeder.
 
           # Run the complete Flutter integration suite as one Bash process.
           # The emulator-runner action splits its "script" input into individual
@@ -1598,7 +1656,7 @@ jobs:
           raw_log="$diagnostics_dir/flutter-integration.raw.log"
           sanitized_log="$diagnostics_dir/flutter-integration-sanitized.log"
           set +e
-          flutter -d emulator-5554 test --no-pub --dart-define="MOVIEBOX_TEST_INFO_HASH=$MOVIEBOX_TEST_INFO_HASH" --dart-define="MOVIEBOX_TEST_PEER=$MOVIEBOX_TEST_PEER" --dart-define="MOVIEBOX_TEST_FIRST_HEX=$MOVIEBOX_TEST_FIRST_HEX" --dart-define="MOVIEBOX_TEST_SEEK_HEX=$MOVIEBOX_TEST_SEEK_HEX" --dart-define="MOVIEBOX_TEST_MP4_URL=$MOVIEBOX_TEST_MP4_URL" integration_test/app_smoke_test.dart > "$raw_log" 2>&1
+          flutter -d emulator-5554 test --no-pub --dart-define="MOVIEBOX_TEST_INFO_HASH=$MOVIEBOX_TEST_INFO_HASH" --dart-define="MOVIEBOX_TEST_PEER=$MOVIEBOX_TEST_PEER" --dart-define="MOVIEBOX_TEST_TORRENT_BASE64=$MOVIEBOX_TEST_TORRENT_BASE64" --dart-define="MOVIEBOX_TEST_FIRST_HEX=$MOVIEBOX_TEST_FIRST_HEX" --dart-define="MOVIEBOX_TEST_SEEK_HEX=$MOVIEBOX_TEST_SEEK_HEX" --dart-define="MOVIEBOX_TEST_MP4_URL=$MOVIEBOX_TEST_MP4_URL" integration_test/app_smoke_test.dart > "$raw_log" 2>&1
           integration_status=$?
           set -e
           if [ "$integration_status" -ne 0 ]; then

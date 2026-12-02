@@ -9,22 +9,31 @@ void main() {
   final values = <String, String>{};
 
   setUp(() {
-    calls.clear(); values.clear();
+    calls.clear();
+    values.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-      calls.add(call);
-      final args = Map<String, Object?>.from(call.arguments as Map);
-      final key = args['key']! as String;
-      switch (call.method) {
-        case 'read': return values[key];
-        case 'write': values[key] = args['value']! as String; return true;
-        case 'delete': values.remove(key); return true;
-        default: throw PlatformException(code: 'NOT_IMPLEMENTED');
-      }
-    });
+          calls.add(call);
+          final args = Map<String, Object?>.from(call.arguments as Map);
+          final key = args['key']! as String;
+          switch (call.method) {
+            case 'read':
+              return values[key];
+            case 'write':
+              values[key] = args['value']! as String;
+              return true;
+            case 'delete':
+              values.remove(key);
+              return true;
+            default:
+              throw PlatformException(code: 'NOT_IMPLEMENTED');
+          }
+        });
   });
-  tearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      .setMockMethodCallHandler(channel, null));
+  tearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null),
+  );
 
   test('uses only the native vault channel for read/write/delete', () async {
     final storage = KeystoreSecretStorage(channel: channel);

@@ -137,6 +137,13 @@ def main() -> int:
             raise SystemExit(f"release-apk-verify is missing required evidence step: {token}")
     if "id: dart-format" not in release or "steps.dart-format.outcome == 'failure'" not in release:
         raise SystemExit("Dart formatter repair must run only after the formatter gate itself fails.")
+    formatter_step = release.split("      - name: Format Dart source", 1)[1].split(
+        "      - name:", 1
+    )[0]
+    if "dart format --output=none --set-exit-if-changed lib test integration_test" not in formatter_step:
+        raise SystemExit("The exact-head Dart formatter gate must be non-mutating.")
+    if re.search(r"(?m)^\s+dart format lib test integration_test\s*$", formatter_step):
+        raise SystemExit("The formatter gate must not rewrite the checked-out source before tests.")
 
     if "firstWindowDrawn=true" in verify:
         raise SystemExit("APK verifier still trusts an unscoped ActivityRecord draw flag.")
