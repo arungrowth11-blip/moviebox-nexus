@@ -1789,6 +1789,7 @@ class CatalogEngine {
             candidate['providerCredentialEvidence'] == 'true',
         mediaProbePassed: checks[index],
         playbackCredentialSafe: candidate['providerPlaybackSafe'] == 'true',
+        playbackCredentialSafe: candidate['providerPlaybackSafe'] == 'true',
       );
       candidate['providerAuthenticated'] = entitlementVerified.toString();
       candidate['accessState'] = entitlementVerified
@@ -1827,8 +1828,11 @@ class CatalogEngine {
     final guides = <String, Map<String, String>>{};
     await Future.wait(urls.map((raw) async {
       final uri = Uri.tryParse(raw);
-      if (uri == null || uri.scheme.toLowerCase() != 'https' ||
-          !uri.hasAuthority || uri.host.isEmpty) return;
+      if (uri == null ||
+          uri.scheme.toLowerCase() != 'https' ||
+          !uri.hasAuthority ||
+          uri.host.isEmpty ||
+          playlistUriContainsCredentials(uri)) return;
       try {
         final response = await _client.get(
           uri,
@@ -1932,7 +1936,13 @@ class CatalogEngine {
   }) async {
     final userChannelsFuture = fetchUserLiveTvChannels(userSources);
     final support = await getApplicationSupportDirectory();
-    final cacheFile = File(support.path + '/live_tv_multi_source_v3.m3u');
+    // Retire the legacy playlist cache: older releases may have persisted
+    // credential-bearing public-feed directives without a Keystore vault.
+    final legacyCache = File(support.path + '/live_tv_multi_source_v3.m3u');
+    try {
+      if (await legacyCache.exists()) await legacyCache.delete();
+    } catch (_) {}
+    final cacheFile = File(support.path + '/live_tv_multi_source_v4.m3u');
     String? cachedBody;
     DateTime? cacheTime;
     try {
@@ -2013,7 +2023,9 @@ class CatalogEngine {
     );
     final sourceBodies = <String, String>{
       for (final item in responses.whereType<MapEntry<String, String>>())
-        item.key: item.value,
+        if (!playlistTextContainsCredentials(item.value) &&
+            !playlistTextHasMalformedAuthDirective(item.value))
+          item.key: item.value,
     };
     final merged = mergeLiveTvPlaylists(sourceBodies);
     if (merged.isEmpty) return <Map<String, String>>[];
