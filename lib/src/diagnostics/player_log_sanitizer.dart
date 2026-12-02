@@ -5,6 +5,10 @@ import 'package:flutter/foundation.dart' as foundation;
 String sanitizeMovieBoxLogMessage(Object? value) {
   var message = value?.toString() ?? '';
   final replacements = <RegExp, String>{
+    // Cookie headers may contain multiple semicolon-separated credentials.
+    // Scrub the remainder of the physical log line, not only the first pair.
+    RegExp(r'\b(?:cookie|set-cookie)\b[^\r\n]*', caseSensitive: false):
+        '<redacted cookie header>',
     RegExp(r"""\bmagnet:\?[^\s<>"']+""", caseSensitive: false):
         '<redacted magnet>',
     RegExp(
@@ -12,11 +16,11 @@ String sanitizeMovieBoxLogMessage(Object? value) {
       caseSensitive: false,
     ): '<redacted URL>',
     RegExp(
-      r'(?<![A-Za-z0-9])(?:access[_-]?token|refresh[_-]?token|token|authorization|proxy-authorization|cookie|set-cookie|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?[^&\s,;]+',
+      r'(?<![A-Za-z0-9])(?:access[_-]?token|refresh[_-]?token|drm[_-]?(?:license|licence|token|secret|key)|license(?:[_-]?key)?|licence(?:[_-]?key)?|token|authorization|proxy-authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?[^&\s,;]+',
       caseSensitive: false,
     ): '<redacted credential>',
     RegExp(
-      r'(?:/data/(?:user|user_de)/|/data/data/|/storage/emulated/|/storage/self/primary/|/mnt/sdcard/|/sdcard/)[^\s]+',
+      r'(?:/data/(?:user|user_de)/|/data/data/|/data/media/\d+/|/storage/emulated/|/storage/self/primary/|/storage/[A-Fa-f0-9-]{4,}/|/mnt/sdcard/|/sdcard/)[^\s]+',
       caseSensitive: false,
     ): '<redacted path>',
     RegExp(r'\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b'): '<redacted IP>',
