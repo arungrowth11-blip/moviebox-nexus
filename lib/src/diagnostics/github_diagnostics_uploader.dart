@@ -417,7 +417,7 @@ class GitHubDiagnosticsUploader {
         caseSensitive: false,
       ),
       RegExp(
-        r'\b(?:drm[_-]?(?:license|licence|token|secret|key|url|uri)|license(?:[_-]?(?:key|url|uri|token|secret))?|licence(?:[_-]?(?:key|url|uri|token|secret))?|session[_-]?cookie|cookie[_-]?token|token|authorization|proxy-authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?[^\s,;]+',
+        r'\b(?:access[_-]?token|refresh[_-]?token|drm[_-]?(?:license|licence|token|secret|key|url|uri)|license(?:[_-]?(?:key|url|uri|token|secret))?|licence(?:[_-]?(?:key|url|uri|token|secret))?|session[_-]?cookie|cookie[_-]?token|token|authorization|proxy-authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?[^\s,;]+',
         caseSensitive: false,
       ),
       RegExp(r'\bBearer\s+[A-Za-z0-9._~+/-]+=*', caseSensitive: false),
