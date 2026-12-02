@@ -46,7 +46,10 @@ void main() {
         'Cookie: sid=private-cookie-two; auth=private-cookie-three\n'
         'Proxy-Authorization: Basic private-proxy-auth\n'
         'X-DRM-License: private-license-secret\n'
+        'X-DRM-License-URL: https://licence.example/private-key\n'
         'Licence-Key: private-licence-key\n'
+        'session_cookie=private-session-cookie\n'
+        'cookie_token=private-cookie-token\n'
         'Bearer $bearer $jwt',
       );
       for (final secret in [
@@ -65,6 +68,10 @@ void main() {
         'private-cookie-three',
         'private-license-secret',
         'private-licence-key',
+        'licence.example',
+        'private-key',
+        'private-session-cookie',
+        'private-cookie-token',
         bearer,
         jwt,
       ]) {
