@@ -1,11 +1,42 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moviebox_nexus/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const secretVaultChannel = MethodChannel('moviebox_nexus/secret_vault');
+  final secureValues = <String, String>{};
+
+  setUp(() {
+    secureValues.clear();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(secretVaultChannel, (call) async {
+      final arguments = Map<String, Object?>.from(call.arguments as Map);
+      final key = arguments['key']! as String;
+      switch (call.method) {
+        case 'read':
+          return secureValues[key];
+        case 'write':
+          secureValues[key] = arguments['value']! as String;
+          return true;
+        case 'delete':
+          secureValues.remove(key);
+          return true;
+        default:
+          throw PlatformException(code: 'NOT_IMPLEMENTED');
+      }
+    });
+  });
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(secretVaultChannel, null);
+  });
+
   test('M3U parser extracts worldwide metadata and filters adult entries', () {
     const playlist =
         '\uFEFF#EXTM3U\r\n'
@@ -47,46 +78,43 @@ void main() {
   });
 
   test(
-    'custom URL and imported-file playlists load independently and deduplicate',
+    'Keystore-backed URL and imported-file playlists load independently and deduplicate',
     () async {
-      final directory = await Directory.systemTemp.createTemp(
-        'moviebox-playlists-',
-      );
-      final file = File('${directory.path}/local.m3u8');
-      await file.writeAsString(
-        '#EXTM3U\n'
-        '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\n'
-        'https://local.example.test/news.m3u8\n',
-      );
+      const localContents = '#EXTM3U\\n'
+          '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\\n'
+          'https://local.example.test/news.m3u8\\n';
+      secureValues['local.contents'] = localContents;
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      secureValues['remote.url'] =
+          'http://127.0.0.1:${server.port}/playlist.m3u';
       server.listen((request) async {
         request.response.headers.contentType = ContentType.text;
         request.response.write(
-          '#EXTM3U\n'
-          '#EXTINF:-1 tvg-id="RemoteNews.in" group-title="News",Remote News\n'
-          'https://remote.example.test/news.m3u8\n'
-          '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\n'
-          'https://local.example.test/news.m3u8\n',
+          '#EXTM3U\\n'
+          '#EXTINF:-1 tvg-id="RemoteNews.in" group-title="News",Remote News\\n'
+          'https://remote.example.test/news.m3u8\\n'
+          '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\\n'
+          'https://local.example.test/news.m3u8\\n',
         );
         await request.response.close();
       });
       final engine = CatalogEngine();
       try {
         final channels = await engine.fetchUserLiveTvChannels([
-          UserPlaylistSource(
+          const UserPlaylistSource(
             id: 'local',
             name: 'Imported local',
-            localPath: file.path,
+            secureContentKey: 'local.contents',
           ),
-          UserPlaylistSource(
+          const UserPlaylistSource(
             id: 'remote',
             name: 'Remote provider',
-            url: 'http://127.0.0.1:${server.port}/playlist.m3u',
+            secureUrlKey: 'remote.url',
           ),
           const UserPlaylistSource(
             id: 'disabled',
             name: 'Disabled source',
-            url: 'https://disabled.example.test/list.m3u',
+            secureUrlKey: 'disabled.url',
             enabled: false,
           ),
         ]);
@@ -109,7 +137,6 @@ void main() {
       } finally {
         engine.close();
         await server.close(force: true);
-        await directory.delete(recursive: true);
       }
     },
   );
