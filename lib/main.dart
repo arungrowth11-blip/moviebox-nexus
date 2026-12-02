@@ -332,8 +332,10 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
     final restricted = lowerGroup.contains('xxx') || lowerGroup.contains('adult') ||
         lowerName.contains('xxx') || lowerName.contains('18+') || lowerName.contains('adult only');
     if (name.isNotEmpty && !restricted) {
-      final authenticated = authorization.isNotEmpty || cookie.isNotEmpty ||
+      final hasStreamCredentials = authorization.isNotEmpty ||
+          cookie.isNotEmpty ||
           playlistUriContainsCredentials(uri);
+      final authenticated = hasStreamCredentials;
       channels.add(<String,String>{
         'id': normalizeIptvChannelId(id),
         'sourceId': id,
@@ -351,6 +353,7 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
         if (epgUrl.isNotEmpty) 'epgUrl': epgUrl,
         'providerAuthenticated': 'false',
         'providerCredentialEvidence': authenticated.toString(),
+        'providerPlaybackSafe': 'false',
         'accessState': authenticated ? 'paid_subscription_pending' : 'community_unverified',
         if (healthScore.isNotEmpty) 'healthScore': healthScore,
       });
@@ -414,6 +417,7 @@ List<Map<String, String>> parsePlaylistDocument(
       'providerCredentialEvidence':
           playlistUriContainsCredentials(uri).toString(),
       'providerAuthenticated': 'false',
+      'providerPlaybackSafe': 'false',
       'accessState': playlistUriContainsCredentials(uri)
           ? 'paid_subscription_pending'
           : 'community_unverified',
@@ -1784,6 +1788,7 @@ class CatalogEngine {
         credentialEvidencePresent:
             candidate['providerCredentialEvidence'] == 'true',
         mediaProbePassed: checks[index],
+        playbackCredentialSafe: candidate['providerPlaybackSafe'] == 'true',
       );
       candidate['providerAuthenticated'] = entitlementVerified.toString();
       candidate['accessState'] = entitlementVerified
@@ -1890,15 +1895,24 @@ class CatalogEngine {
         if (playlistTextHasMalformedAuthDirective(body)) return <Map<String,String>>[];
         return parsePlaylistDocument(body, source: source.name).take(10000).map((channel) {
           final uri = Uri.tryParse(channel['url'] ?? '');
-          final authenticated = sourceAuthenticated ||
+          final hasHeaderCredentials =
               (channel['authorization'] ?? '').isNotEmpty ||
-              (channel['cookie'] ?? '').isNotEmpty ||
-              (uri != null && playlistUriContainsCredentials(uri));
+              (channel['cookie'] ?? '').isNotEmpty;
+          final hasCredentialStreamUrl =
+              uri != null && playlistUriContainsCredentials(uri);
+          final authenticated = sourceAuthenticated ||
+              hasHeaderCredentials ||
+              hasCredentialStreamUrl;
+          final playbackCredentialSafe = sourceAuthenticated &&
+              !hasHeaderCredentials &&
+              !hasCredentialStreamUrl &&
+              (channel['referrer'] ?? '').isEmpty;
           return <String,String>{
             ...channel,
             'source':'My playlist · ' + source.name,
             'userPlaylistId':source.id,
             'providerCredentialEvidence':authenticated.toString(),
+            'providerPlaybackSafe':playbackCredentialSafe.toString(),
             'providerAuthenticated':'false',
             'accessState':authenticated ? 'paid_subscription_pending' : 'community_unverified',
           };
