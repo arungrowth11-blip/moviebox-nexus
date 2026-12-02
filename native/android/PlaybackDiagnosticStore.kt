@@ -172,7 +172,7 @@ internal object PlaybackDiagnosticRedactor {
         value = value.replace(Regex("""\b[a-fA-F0-9]{40}\b"""), "<redacted-infohash>")
         value = value.replace(Regex("""(?i)\b[A-Z2-7]{32}\b"""), "<redacted-infohash>")
         value = value.replace(
-            Regex("""(?i)(?<![A-Za-z0-9])((?:access|refresh)[_-]?token|drm[_-]?(?:license|licence|token|secret|key)|license(?:[_-]?key)?|licence(?:[_-]?key)?|token|authorization|proxy-authorization|api[_-]?key|password|passwd|pass|username|user|secret|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?[^,\s;&]+"""),
+            Regex("""(?i)(?<![A-Za-z0-9])((?:access|refresh)[_-]?token|drm[_-]?(?:license|licence|token|secret|key|url|uri)|license(?:[_-]?(?:key|url|uri|token|secret))?|licence(?:[_-]?(?:key|url|uri|token|secret))?|session[_-]?cookie|cookie[_-]?token|token|authorization|proxy-authorization|api[_-]?key|password|passwd|pass|username|user|secret|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?[^,\s;&]+"""),
             "$1=<redacted>"
         )
         value = value.replace(
