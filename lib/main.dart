@@ -20,6 +20,7 @@ import 'src/platform/tv_tab_back_stack.dart';
 import 'src/catalog/india_catalog_policy.dart';
 import 'src/iptv/playlist_security.dart';
 import 'src/iptv/xmltv_epg.dart';
+import 'src/iptv/provider_entitlement.dart';
 import 'src/diagnostics/player_log_sanitizer.dart';
 
 final KeystoreSecretStorage _liveTvCredentialStorage = KeystoreSecretStorage();
@@ -349,6 +350,7 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
         if (cookie.isNotEmpty) 'cookie': cookie,
         if (epgUrl.isNotEmpty) 'epgUrl': epgUrl,
         'providerAuthenticated': 'false',
+        'providerCredentialEvidence': authenticated.toString(),
         'accessState': authenticated ? 'paid_subscription_pending' : 'community_unverified',
         if (healthScore.isNotEmpty) 'healthScore': healthScore,
       });
@@ -409,6 +411,12 @@ List<Map<String, String>> parsePlaylistDocument(
       'userAgent': '',
       'referrer': '',
       'source': source,
+      'providerCredentialEvidence':
+          playlistUriContainsCredentials(uri).toString(),
+      'providerAuthenticated': 'false',
+      'accessState': playlistUriContainsCredentials(uri)
+          ? 'paid_subscription_pending'
+          : 'community_unverified',
     });
   }
   return channels;
@@ -1636,7 +1644,7 @@ class CatalogEngine {
         await response.stream.listen((_) {}).cancel();
         if (location == null || redirectDepth >= 3) return false;
         final target = uri.resolve(location);
-        return _probeLiveTvUrl(
+        return await _probeLiveTvUrl(
           target,
           depth: depth,
           redirectDepth: redirectDepth + 1,
@@ -1696,7 +1704,7 @@ class CatalogEngine {
       }
       if (variant != null) {
         final variantUri = finalUri.resolve(variant);
-        return _probeLiveTvUrl(
+        return await _probeLiveTvUrl(
           variantUri,
           depth: depth + 1,
           headers: _headersForStreamTarget(finalUri, variantUri, headers),
@@ -1724,7 +1732,7 @@ class CatalogEngine {
       }
       if (segment == null) return false;
       final segmentUri = finalUri.resolve(segment);
-      return _probeLiveTvUrl(
+      return await _probeLiveTvUrl(
         segmentUri,
         depth: depth + 1,
         headers: _headersForStreamTarget(finalUri, segmentUri, headers),
@@ -1767,8 +1775,24 @@ class CatalogEngine {
     }
     final checks = await Future.wait(bounded.map(_probeLiveTvSource));
     final index = checks.indexWhere((isWorking) => isWorking);
+    Map<String, String>? working;
+    if (index >= 0) {
+      final candidate = Map<String, String>.from(bounded[index]);
+      final entitlementVerified = userProviderStreamHasVerifiedEntitlement(
+        userSuppliedProviderSource:
+            (candidate['userPlaylistId'] ?? '').isNotEmpty,
+        credentialEvidencePresent:
+            candidate['providerCredentialEvidence'] == 'true',
+        mediaProbePassed: checks[index],
+      );
+      candidate['providerAuthenticated'] = entitlementVerified.toString();
+      candidate['accessState'] = entitlementVerified
+          ? 'playable_with_entitlement'
+          : (candidate['accessState'] ?? 'community_unverified');
+      working = candidate;
+    }
     return LiveTvSourceProbeResult(
-      working: index < 0 ? null : bounded[index],
+      working: working,
       failed: <Map<String, String>>[
         for (var i = 0; i < bounded.length; i++)
           if (!checks[i]) bounded[i],
@@ -1874,6 +1898,7 @@ class CatalogEngine {
             ...channel,
             'source':'My playlist · ' + source.name,
             'userPlaylistId':source.id,
+            'providerCredentialEvidence':authenticated.toString(),
             'providerAuthenticated':'false',
             'accessState':authenticated ? 'paid_subscription_pending' : 'community_unverified',
           };
@@ -4481,10 +4506,22 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final url = (channel['url'] ?? '').trim();
     final known = _channelStatusByUrl[url];
     if (known != null) return known;
-    if (_health.isQuarantined(url)) {
-      return 'Unavailable at last check · tap to retry';
+    if ((channel['accessState'] ?? '') == 'paid_subscription_pending') {
+      return liveTvAccessStateLabel(
+        accessState: 'paid_subscription_pending',
+        mediaProbePassed: false,
+      );
     }
-    return 'Not checked · tap to test';
+    if (_health.isQuarantined(url)) {
+      return liveTvAccessStateLabel(
+        accessState: 'offline',
+        mediaProbePassed: false,
+      );
+    }
+    return liveTvAccessStateLabel(
+      accessState: channel['accessState'] ?? 'community_unverified',
+      mediaProbePassed: false,
+    );
   }
 
   @override
@@ -4792,7 +4829,13 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Future<void> _playChannel(Map<String, String> channel) async {
     if (_checkingChannelUrl != null) return;
     await _healthReady;
-    final candidates = widget.engine.liveTvAlternates(channel, _channels);
+    final paidPending = channel['accessState'] == 'paid_subscription_pending';
+    // Never fall back from a user's paid provider playlist to a different
+    // community stream. Only the submitted provider source can satisfy its
+    // authentication and media-resource check.
+    final candidates = paidPending
+        ? <Map<String, String>>[channel]
+        : widget.engine.liveTvAlternates(channel, _channels);
     if (candidates.isEmpty) return;
     setState(() => _checkingChannelUrl = channel['url']);
     try {
@@ -4810,10 +4853,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       if (working != null) {
         final workingUrl = (working['url'] ?? '').trim();
         if (workingUrl.isNotEmpty) {
-          _channelStatusByUrl[workingUrl] =
-              working['accessState'] == 'paid_subscription_pending'
-                  ? 'Paid subscription source · stream reachable; provider entitlement not verified'
-                  : 'Community/unverified · stream reachable; rights not verified';
+          _channelStatusByUrl[workingUrl] = liveTvAccessStateLabel(
+            accessState: working['accessState'] ?? 'community_unverified',
+            mediaProbePassed: true,
+          );
         }
       }
       // User playlists may contain credential-bearing stream URLs. Never copy
@@ -4827,14 +4870,41 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       if (!mounted) return;
       setState(() => _checkingChannelUrl = null);
       if (working == null) {
+        if (paidPending) {
+          _channelStatusByUrl[channel['url'] ?? ''] = liveTvAccessStateLabel(
+            accessState: 'paid_subscription_pending',
+            mediaProbePassed: false,
+          );
+        }
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'No clear, reachable feed passed the check. It may be offline, blocked, encrypted, or login/subscription protected. The entry stays visible for research; playback was not started.',
+              paidPending
+                  ? 'The provider did not return a valid stream for your submitted subscription. Playback is blocked; use the provider app/site. Credentials were not accepted as proof by themselves.'
+                  : 'No clear, reachable feed passed the check. It may be offline, blocked, encrypted, or login/subscription protected. The entry stays visible for research; playback was not started.',
             ),
-            duration: Duration(seconds: 7),
+            duration: const Duration(seconds: 7),
           ),
         );
+        return;
+      }
+      if (working['accessState'] == 'paid_subscription_pending') {
+        _channelStatusByUrl[working['url'] ?? channel['url'] ?? ''] =
+            liveTvAccessStateLabel(
+              accessState: 'paid_subscription_pending',
+              mediaProbePassed: false,
+            );
+        if (mounted) {
+          setState(() => _checkingChannelUrl = null);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Provider entitlement could not be verified. Open the provider app/site; MovieBox will not guess or bypass access.',
+              ),
+              duration: Duration(seconds: 7),
+            ),
+          );
+        }
         return;
       }
       if ((working['url'] ?? '') != (channel['url'] ?? '')) {
@@ -5190,6 +5260,20 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                     fontSize: 10,
                                   ),
                                 ),
+                                for (final guideLine
+                                    in liveTvEpgDisplayLines(c))
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 3),
+                                    child: Text(
+                                      guideLine,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: _textPri,
+                                        fontSize: 10,
+                                      ),
+                                    ),
+                                  ),
                               ],
                             ),
                             trailing: _checkingChannelUrl == (c['url'] ?? '')
