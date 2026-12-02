@@ -8,10 +8,12 @@ bool userProviderStreamHasVerifiedEntitlement({
   required bool userSuppliedProviderSource,
   required bool credentialEvidencePresent,
   required bool mediaProbePassed,
+  required bool playbackCredentialSafe,
 }) {
   return userSuppliedProviderSource &&
       credentialEvidencePresent &&
-      mediaProbePassed;
+      mediaProbePassed &&
+      playbackCredentialSafe;
 }
 
 /// Stable, explicit Live TV state labels. Unknown rights are never labelled
