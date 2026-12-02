@@ -1785,6 +1785,8 @@ class CatalogEngine {
       final entitlementVerified = userProviderStreamHasVerifiedEntitlement(
         userSuppliedProviderSource:
             (candidate['userPlaylistId'] ?? '').isNotEmpty,
+        providerAuthenticationAccepted:
+            candidate['providerAuthenticationAccepted'] == 'true',
         credentialEvidencePresent:
             candidate['providerCredentialEvidence'] == 'true',
         mediaProbePassed: checks[index],
@@ -1888,7 +1890,12 @@ class CatalogEngine {
           final response = await http.Response.fromStream(streamed).timeout(const Duration(seconds:12));
           if (response.statusCode != 200 || response.bodyBytes.length > 15 * 1024 * 1024) return <Map<String,String>>[];
           body = response.body;
-          sourceAuthenticated = playlistUriContainsCredentials(uri);
+          // The provider URL must accept credentials and return a bounded,
+          // parseable M3U document. The selected media resource still needs
+          // its own independent probe before paid playback can be enabled.
+          sourceAuthenticated = playlistUriContainsCredentials(uri) &&
+              body.trimLeft().startsWith('#EXTM3U') &&
+              RegExp(r'(?m)^#EXTINF:').hasMatch(body);
         } else if (source.secureContentKey.isNotEmpty) {
           body = await _liveTvCredentialStorage.read(key: source.secureContentKey) ?? '';
           if (body.isEmpty || body.length > 15 * 1024 * 1024) return <Map<String,String>>[];
@@ -1915,6 +1922,7 @@ class CatalogEngine {
             'source':'My playlist · ' + source.name,
             'userPlaylistId':source.id,
             'providerCredentialEvidence':authenticated.toString(),
+            'providerAuthenticationAccepted':sourceAuthenticated.toString(),
             'providerPlaybackSafe':playbackCredentialSafe.toString(),
             'providerAuthenticated':'false',
             'accessState':authenticated ? 'paid_subscription_pending' : 'community_unverified',

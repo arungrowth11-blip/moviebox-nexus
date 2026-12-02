@@ -7,6 +7,7 @@ void main() {
       expect(
         userProviderStreamHasVerifiedEntitlement(
           userSuppliedProviderSource: true,
+          providerAuthenticationAccepted: true,
           credentialEvidencePresent: true,
           mediaProbePassed: true,
           playbackCredentialSafe: true,
@@ -15,10 +16,24 @@ void main() {
       );
     });
 
+    test('does not accept credentials and a reachable stream without provider authentication acceptance', () {
+      expect(
+        userProviderStreamHasVerifiedEntitlement(
+          userSuppliedProviderSource: true,
+          providerAuthenticationAccepted: false,
+          credentialEvidencePresent: true,
+          mediaProbePassed: true,
+          playbackCredentialSafe: true,
+        ),
+        isFalse,
+      );
+    });
+
     test('does not treat a credential string alone as entitlement', () {
       expect(
         userProviderStreamHasVerifiedEntitlement(
           userSuppliedProviderSource: true,
+          providerAuthenticationAccepted: false,
           credentialEvidencePresent: true,
           mediaProbePassed: false,
           playbackCredentialSafe: true,
@@ -31,6 +46,7 @@ void main() {
       expect(
         userProviderStreamHasVerifiedEntitlement(
           userSuppliedProviderSource: false,
+          providerAuthenticationAccepted: false,
           credentialEvidencePresent: true,
           mediaProbePassed: true,
           playbackCredentialSafe: true,
@@ -43,6 +59,7 @@ void main() {
       expect(
         userProviderStreamHasVerifiedEntitlement(
           userSuppliedProviderSource: true,
+          providerAuthenticationAccepted: false,
           credentialEvidencePresent: true,
           mediaProbePassed: true,
           playbackCredentialSafe: false,
@@ -55,6 +72,7 @@ void main() {
       expect(
         userProviderStreamHasVerifiedEntitlement(
           userSuppliedProviderSource: true,
+          providerAuthenticationAccepted: false,
           credentialEvidencePresent: false,
           mediaProbePassed: true,
           playbackCredentialSafe: true,

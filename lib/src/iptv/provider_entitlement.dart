@@ -1,16 +1,19 @@
 /// Fail-closed entitlement rule for user-supplied provider playlists.
 ///
-/// A credentials string or an imported playlist alone is not entitlement proof.
-/// The provider must accept the user-supplied credentials on a media request,
-/// and the app must receive a valid stream response. This does not override
-/// provider terms or territorial restrictions.
+/// A user-owned source, credential text, or a reachable stream alone is not
+/// entitlement proof. The provider-authenticated playlist request must be
+/// explicitly accepted, the selected media resource must pass its own probe,
+/// and playback must not need unsafe credentials forwarded to Media3.
+/// This does not override provider terms or territorial restrictions.
 bool userProviderStreamHasVerifiedEntitlement({
   required bool userSuppliedProviderSource,
+  required bool providerAuthenticationAccepted,
   required bool credentialEvidencePresent,
   required bool mediaProbePassed,
   required bool playbackCredentialSafe,
 }) {
   return userSuppliedProviderSource &&
+      providerAuthenticationAccepted &&
       credentialEvidencePresent &&
       mediaProbePassed &&
       playbackCredentialSafe;
@@ -25,7 +28,7 @@ String liveTvAccessStateLabel({
   switch (accessState) {
     case 'playable_with_entitlement':
       return mediaProbePassed
-          ? 'Playable with your subscription · provider credentials accepted and stream probe passed; regional terms still apply'
+          ? 'Playable with your subscription · provider playlist authentication and stream probe passed; regional terms still apply'
           : 'Paid — subscription required · stream not verified';
     case 'paid_subscription_pending':
       return 'Paid — subscription required · provider entitlement not verified; use the provider app/site';

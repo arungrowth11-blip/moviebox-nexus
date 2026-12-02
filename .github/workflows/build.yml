@@ -641,8 +641,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Canonicalize the isolated workspace before analysis, tests and APK build.
-          dart format lib test integration_test
+          # Verify formatting without mutating the checked-out exact source head.
           dart format --output=none --set-exit-if-changed lib test integration_test
 
       # Export the exact canonical Dart formatting patch for review when the

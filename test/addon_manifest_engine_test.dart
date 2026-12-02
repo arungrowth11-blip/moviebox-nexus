@@ -31,9 +31,10 @@ Future<void> sendJson(
 Future<T> _runWithRealHttpClient<T>(
   Future<T> Function() action,
 ) {
+  final parentZone = Zone.current;
   return HttpOverrides.runZoned(
     action,
-    createHttpClient: (_) => HttpClient(),
+    createHttpClient: (_) => parentZone.run(() => HttpClient()),
   );
 }
 

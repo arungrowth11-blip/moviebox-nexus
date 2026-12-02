@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,9 +10,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 Future<T> _runWithRealHttpClient<T>(
   Future<T> Function() action,
 ) {
+  final parentZone = Zone.current;
   return HttpOverrides.runZoned(
     action,
-    createHttpClient: (_) => HttpClient(),
+    createHttpClient: (_) => parentZone.run(() => HttpClient()),
   );
 }
 
