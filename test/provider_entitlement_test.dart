@@ -9,6 +9,7 @@ void main() {
           userSuppliedProviderSource: true,
           credentialEvidencePresent: true,
           mediaProbePassed: true,
+          playbackCredentialSafe: true,
         ),
         isTrue,
       );
@@ -20,6 +21,7 @@ void main() {
           userSuppliedProviderSource: true,
           credentialEvidencePresent: true,
           mediaProbePassed: false,
+          playbackCredentialSafe: true,
         ),
         isFalse,
       );
@@ -31,6 +33,19 @@ void main() {
           userSuppliedProviderSource: false,
           credentialEvidencePresent: true,
           mediaProbePassed: true,
+          playbackCredentialSafe: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('does not mark paid playback when Media3 would need unsafe auth headers', () {
+      expect(
+        userProviderStreamHasVerifiedEntitlement(
+          userSuppliedProviderSource: true,
+          credentialEvidencePresent: true,
+          mediaProbePassed: true,
+          playbackCredentialSafe: false,
         ),
         isFalse,
       );
@@ -42,6 +57,7 @@ void main() {
           userSuppliedProviderSource: true,
           credentialEvidencePresent: false,
           mediaProbePassed: true,
+          playbackCredentialSafe: true,
         ),
         isFalse,
       );
