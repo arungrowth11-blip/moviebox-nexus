@@ -480,6 +480,7 @@ void main() {
       expect(peerEndpoint, '10.0.2.2:6881');
       expect(torrentFileBase64, isNotEmpty);
       expect(torrentFileBase64.length, lessThanOrEqualTo(350000));
+      expect(base64Decode(torrentFileBase64).length, inInclusiveRange(1, 256 * 1024));
       expect(expectedFirstHex, hasLength(32));
       expect(expectedSeekHex, hasLength(32));
 
