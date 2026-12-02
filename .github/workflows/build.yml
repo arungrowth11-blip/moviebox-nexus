@@ -1640,9 +1640,8 @@ jobs:
           }
           trap collect_moviebox_diagnostics EXIT
 
-          # Route emulator loopback peer traffic to the runner-host seeder.
-          adb reverse tcp:6881 tcp:6881
-          adb reverse --list
+          # The Android test uses the emulator's 10.0.2.2 host alias
+          # to connect directly to the runner-host libtorrent seeder.
 
           # Run the complete Flutter integration suite as one Bash process.
           # The emulator-runner action splits its "script" input into individual
