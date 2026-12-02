@@ -113,14 +113,14 @@ https://provider.example/live.m3u8
     test('rejects malformed authentication directives', () {
       expect(
         publicPlaylistDocumentIsCacheable(
-          '#EXTM3U\\n#EXTHTTP:{invalid}\\nhttps://feed.example/live.m3u8',
+          '#EXTM3U\n#EXTHTTP:{invalid}\nhttps://feed.example/live.m3u8',
         ),
         isFalse,
       );
     });
 
     test('rejects empty feed documents', () {
-      expect(publicPlaylistDocumentIsCacheable('  \\n'), isFalse);
+      expect(publicPlaylistDocumentIsCacheable('  \n'), isFalse);
     });
   });
 
