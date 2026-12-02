@@ -79,7 +79,6 @@ class GitHubDiagnosticsUploader {
     _storage.migrateLegacyKey(_uploadedReportIdsKey),
   ]).then((_) {});
 
-
   Future<GitHubDeviceFlowChallenge> beginAuthorization() async {
     _requireConfiguration();
     await _migrateLegacyStorage();

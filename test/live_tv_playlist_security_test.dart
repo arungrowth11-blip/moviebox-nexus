@@ -176,8 +176,14 @@ https://broadcaster.example/live.m3u8
     });
 
     test('rejects malformed EXTHTTP directives', () {
-      expect(playlistTextContainsCredentials('#EXTM3U\n#EXTHTTP:{invalid}\n'), isTrue);
-      expect(playlistTextHasMalformedAuthDirective('#EXTM3U\n#EXTHTTP:{invalid}\n'), isTrue);
+      expect(
+        playlistTextContainsCredentials('#EXTM3U\n#EXTHTTP:{invalid}\n'),
+        isTrue,
+      );
+      expect(
+        playlistTextHasMalformedAuthDirective('#EXTM3U\n#EXTHTTP:{invalid}\n'),
+        isTrue,
+      );
     });
 
     test('allows a public HTTP stream without credentials', () {
