@@ -28,6 +28,15 @@ Future<void> sendJson(
   await response.close();
 }
 
+Future<T> _runWithRealHttpClient<T>(
+  Future<T> Function() action,
+) {
+  return HttpOverrides.runZoned(
+    action,
+    createHttpClient: (_) => HttpClient(),
+  );
+}
+
 void main() {
   test(
     'direct HLS probe verifies a real media segment, not just a manifest',
@@ -262,6 +271,7 @@ void main() {
   test(
     'fast addon emits partial results before the slow manifest completes',
     () async {
+      await _runWithRealHttpClient(() async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final slowArrived = Completer<void>();
       final releaseSlow = Completer<void>();
@@ -338,6 +348,7 @@ void main() {
         engine.close();
         await server.close(force: true);
       }
+      });
     },
   );
 
