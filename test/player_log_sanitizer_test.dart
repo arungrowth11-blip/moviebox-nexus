@@ -40,12 +40,14 @@ void main() {
         'username=private-user pass=private-pass sig=private-signature '
         'hmac=private-hmac sessionid=private-session '
         'subscription=private-subscription access_token=private-access '
-        'refresh_token=private-refresh Cookie: session=private-cookie '
-        'Set-Cookie: refresh=private-set-cookie; HttpOnly; Secure '
-        'Cookie: sid=private-cookie-two; auth=private-cookie-three '
-        'Proxy-Authorization: Basic private-proxy-auth '
-        'X-DRM-License: private-license-secret '
-        'Licence-Key: private-licence-key Bearer $bearer $jwt',
+        'refresh_token=private-refresh\n'
+        'Cookie: session=private-cookie; auth=private-cookie-one\n'
+        'Set-Cookie: refresh=private-set-cookie; HttpOnly; Secure\n'
+        'Cookie: sid=private-cookie-two; auth=private-cookie-three\n'
+        'Proxy-Authorization: Basic private-proxy-auth\n'
+        'X-DRM-License: private-license-secret\n'
+        'Licence-Key: private-licence-key\n'
+        'Bearer $bearer $jwt',
       );
       for (final secret in [
         'private-user',
