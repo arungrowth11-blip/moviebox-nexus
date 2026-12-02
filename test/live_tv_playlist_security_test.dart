@@ -80,6 +80,50 @@ void main() {
     });
   });
 
+
+  group('public playlist cache boundary', () {
+    test('allows clean public feed documents', () {
+      const feed = '''
+#EXTM3U
+#EXTINF:-1 tvg-id="news.in",Public News
+https://broadcaster.example/live.m3u8
+''';
+      expect(publicPlaylistDocumentIsCacheable(feed), isTrue);
+    });
+
+    test('rejects feeds with credential-bearing stream URLs', () {
+      const feed = '''
+#EXTM3U
+#EXTINF:-1,Private Provider
+https://provider.example/live/user/private-pass/100.ts
+''';
+      expect(publicPlaylistDocumentIsCacheable(feed), isFalse);
+    });
+
+    test('rejects Cookie, Set-Cookie and Authorization directives', () {
+      const feed = '''
+#EXTM3U
+#EXTINF:-1,Private Provider
+#EXTHTTP:{"Cookie":"sid=private-cookie; auth=private-cookie-two"}
+https://provider.example/live.m3u8
+''';
+      expect(publicPlaylistDocumentIsCacheable(feed), isFalse);
+    });
+
+    test('rejects malformed authentication directives', () {
+      expect(
+        publicPlaylistDocumentIsCacheable(
+          '#EXTM3U\\n#EXTHTTP:{invalid}\\nhttps://feed.example/live.m3u8',
+        ),
+        isFalse,
+      );
+    });
+
+    test('rejects empty feed documents', () {
+      expect(publicPlaylistDocumentIsCacheable('  \\n'), isFalse);
+    });
+  });
+
   group('mediaManifestDeclaresProtection', () {
     test('detects HLS AES-encrypted media keys', () {
       expect(
