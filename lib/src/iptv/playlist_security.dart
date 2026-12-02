@@ -8,7 +8,8 @@ bool _isCredentialKey(String raw) {
     'clientsecret','secret','jwt','bearer','session','sessionid',
     'subscription','subscriptionkey','signature','sig','hmac','cookie','setcookie',
     'drmlicense','drmlicence','drmtoken','drmsecret','drmkey',
-    'license','licence','licensekey','licencekey','licensetoken','licencetoken',
+    'license','licence','licensekey','licencekey','licenseurl','licenceurl',
+    'licensetoken','licencetoken','drmlicenseurl','drmlicenceurl',
     'sessioncookie','cookietoken',
   }.contains(key);
 }
