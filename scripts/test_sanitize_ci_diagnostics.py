@@ -54,7 +54,16 @@ class SanitizerTests(unittest.TestCase):
         raw = (
             "access_token=private-access refresh_token=private-refresh username=private-user pass=private-pass sig=private-signature "
             "hmac=private-hmac sessionid=private-session "
-            "subscription=private-subscription Bearer private-bearer-token " + jwt
+            "subscription=private-subscription\n"
+            "Cookie: sid=private-cookie; auth=private-cookie-two\n"
+            "Set-Cookie: refresh=private-set-cookie; HttpOnly; Secure\n"
+            "Proxy-Authorization: Basic private-proxy-auth\n"
+            "X-DRM-License: private-license-secret\n"
+            "X-DRM-License-URL: https://licence.example/private-key\n"
+            "Licence-Key: private-licence-key\n"
+            "session_cookie=private-session-cookie\n"
+            "cookie_token=private-cookie-token\n"
+            "Bearer private-bearer-token " + jwt
         )
         safe = sanitize_line(raw)
         for secret in (
@@ -66,6 +75,16 @@ class SanitizerTests(unittest.TestCase):
             "private-hmac",
             "private-session",
             "private-subscription",
+            "private-cookie",
+            "private-cookie-two",
+            "private-set-cookie",
+            "private-proxy-auth",
+            "private-license-secret",
+            "private-licence-key",
+            "licence.example",
+            "private-key",
+            "private-session-cookie",
+            "private-cookie-token",
             "private-bearer-token",
             jwt,
         ):

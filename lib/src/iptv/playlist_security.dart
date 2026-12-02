@@ -7,6 +7,10 @@ bool _isCredentialKey(String raw) {
     'refreshtoken','auth','authorization','proxyauthorization','apikey',
     'clientsecret','secret','jwt','bearer','session','sessionid',
     'subscription','subscriptionkey','signature','sig','hmac','cookie','setcookie',
+    'drmlicense','drmlicence','drmtoken','drmsecret','drmkey',
+    'license','licence','licensekey','licencekey','licenseurl','licenceurl',
+    'licensetoken','licencetoken','drmlicenseurl','drmlicenceurl',
+    'sessioncookie','cookietoken',
   }.contains(key);
 }
 
@@ -60,6 +64,14 @@ bool playlistTextContainsCredentials(String contents) {
     if (uri != null && playlistUriContainsCredentials(uri)) return true;
   }
   return false;
+}
+
+/// Public catalogues are cached only when the complete document is free
+/// of credential-bearing URLs, auth directives and malformed header blocks.
+bool publicPlaylistDocumentIsCacheable(String contents) {
+  return contents.trim().isNotEmpty &&
+      !playlistTextContainsCredentials(contents) &&
+      !playlistTextHasMalformedAuthDirective(contents);
 }
 
 bool playlistTextHasMalformedAuthDirective(String contents) {

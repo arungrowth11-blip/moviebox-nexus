@@ -401,6 +401,9 @@ class GitHubDiagnosticsUploader {
 
     // Native storage sanitizes on write. Check again at the upload boundary.
     final forbidden = <RegExp>[
+      // Reject every cookie pair on the physical line, including pairs after
+      // semicolons and Set-Cookie attributes.
+      RegExp(r'\b(?:cookie|set-cookie)\b[^\r\n]*', caseSensitive: false),
       RegExp(r'\bmagnet:\?', caseSensitive: false),
       RegExp(r'\b(?:https?|udp)://', caseSensitive: false),
       RegExp(r'\b[a-fA-F0-9]{40}\b'),
@@ -414,7 +417,7 @@ class GitHubDiagnosticsUploader {
         caseSensitive: false,
       ),
       RegExp(
-        r'\b(?:token|authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*[^\s,;]+',
+        r'\b(?:drm[_-]?(?:license|licence|token|secret|key|url|uri)|license(?:[_-]?(?:key|url|uri|token|secret))?|licence(?:[_-]?(?:key|url|uri|token|secret))?|session[_-]?cookie|cookie[_-]?token|token|authorization|proxy-authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?[^\s,;]+',
         caseSensitive: false,
       ),
       RegExp(r'\bBearer\s+[A-Za-z0-9._~+/-]+=*', caseSensitive: false),
