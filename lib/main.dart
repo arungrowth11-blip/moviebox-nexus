@@ -1807,7 +1807,7 @@ class CatalogEngine {
         ).timeout(const Duration(seconds: 7));
         if (response.statusCode != 200 ||
             response.bodyBytes.length > 5 * 1024 * 1024) return;
-        var xmlBytes = response.bodyBytes;
+        List<int> xmlBytes = response.bodyBytes;
         if (xmlBytes.length >= 2 && xmlBytes[0] == 0x1f && xmlBytes[1] == 0x8b) {
           final expanded = <int>[];
           await for (final chunk in Stream<List<int>>.value(xmlBytes).transform(gzip.decoder)) {
