@@ -414,7 +414,7 @@ class GitHubDiagnosticsUploader {
         caseSensitive: false,
       ),
       RegExp(
-        r'\b(?:token|authorization|proxy-authorization|cookie|set-cookie|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*[^\s,;]+',
+        r'\b(?:token|authorization|proxy-authorization|cookie|set-cookie|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?[^\s,;]+',
         caseSensitive: false,
       ),
       RegExp(r'\bBearer\s+[A-Za-z0-9._~+/-]+=*', caseSensitive: false),
