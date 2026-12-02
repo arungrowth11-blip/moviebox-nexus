@@ -3,31 +3,37 @@ import 'package:moviebox_nexus/src/iptv/provider_entitlement.dart';
 
 void main() {
   group('userProviderStreamHasVerifiedEntitlement', () {
-    test('requires a user-owned source, credential evidence and valid media', () {
-      expect(
-        userProviderStreamHasVerifiedEntitlement(
-          userSuppliedProviderSource: true,
-          providerAuthenticationAccepted: true,
-          credentialEvidencePresent: true,
-          mediaProbePassed: true,
-          playbackCredentialSafe: true,
-        ),
-        isTrue,
-      );
-    });
+    test(
+      'requires a user-owned source, credential evidence and valid media',
+      () {
+        expect(
+          userProviderStreamHasVerifiedEntitlement(
+            userSuppliedProviderSource: true,
+            providerAuthenticationAccepted: true,
+            credentialEvidencePresent: true,
+            mediaProbePassed: true,
+            playbackCredentialSafe: true,
+          ),
+          isTrue,
+        );
+      },
+    );
 
-    test('does not accept credentials and a reachable stream without provider authentication acceptance', () {
-      expect(
-        userProviderStreamHasVerifiedEntitlement(
-          userSuppliedProviderSource: true,
-          providerAuthenticationAccepted: false,
-          credentialEvidencePresent: true,
-          mediaProbePassed: true,
-          playbackCredentialSafe: true,
-        ),
-        isFalse,
-      );
-    });
+    test(
+      'does not accept credentials and a reachable stream without provider authentication acceptance',
+      () {
+        expect(
+          userProviderStreamHasVerifiedEntitlement(
+            userSuppliedProviderSource: true,
+            providerAuthenticationAccepted: false,
+            credentialEvidencePresent: true,
+            mediaProbePassed: true,
+            playbackCredentialSafe: true,
+          ),
+          isFalse,
+        );
+      },
+    );
 
     test('does not treat a credential string alone as entitlement', () {
       expect(
@@ -55,18 +61,21 @@ void main() {
       );
     });
 
-    test('does not mark paid playback when Media3 would need unsafe auth headers', () {
-      expect(
-        userProviderStreamHasVerifiedEntitlement(
-          userSuppliedProviderSource: true,
-          providerAuthenticationAccepted: false,
-          credentialEvidencePresent: true,
-          mediaProbePassed: true,
-          playbackCredentialSafe: false,
-        ),
-        isFalse,
-      );
-    });
+    test(
+      'does not mark paid playback when Media3 would need unsafe auth headers',
+      () {
+        expect(
+          userProviderStreamHasVerifiedEntitlement(
+            userSuppliedProviderSource: true,
+            providerAuthenticationAccepted: false,
+            credentialEvidencePresent: true,
+            mediaProbePassed: true,
+            playbackCredentialSafe: false,
+          ),
+          isFalse,
+        );
+      },
+    );
 
     test('does not infer entitlement from an imported uncredentialed file', () {
       expect(
@@ -91,10 +100,7 @@ void main() {
       contains('entitlement not verified'),
     );
     expect(
-      liveTvAccessStateLabel(
-        accessState: 'app_link',
-        mediaProbePassed: false,
-      ),
+      liveTvAccessStateLabel(accessState: 'app_link', mediaProbePassed: false),
       contains('provider app/site'),
     );
     expect(
@@ -109,7 +115,6 @@ void main() {
       contains('Offline/intermittent'),
     );
   });
-
 
   group('Live TV metadata mapping', () {
     test('uses explicit M3U language before feed language', () {
@@ -128,11 +133,7 @@ void main() {
         resolveLiveTvLanguageLabels(
           explicitLanguage: '',
           feedLanguageCodes: ['eng', 'hin', 'fra'],
-          languageNames: {
-            'eng': 'English',
-            'hin': 'Hindi',
-            'fra': 'French',
-          },
+          languageNames: {'eng': 'English', 'hin': 'Hindi', 'fra': 'French'},
         ),
         'English, Hindi, French',
       );

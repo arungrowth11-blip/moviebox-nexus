@@ -50,7 +50,6 @@ String liveTvAccessStateLabel({
   }
 }
 
-
 /// Prefer explicit playlist language metadata. When absent, use the
 /// iptv-org feed's declared ISO 639-3 language codes and its language index.
 String resolveLiveTvLanguageLabels({

@@ -7,9 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moviebox_nexus/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Future<T> _runWithRealHttpClient<T>(
-  Future<T> Function() action,
-) {
+Future<T> _runWithRealHttpClient<T>(Future<T> Function() action) {
   final parentZone = Zone.current;
   return HttpOverrides.runZoned(
     action,
@@ -26,21 +24,21 @@ void main() {
     secureValues.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(secretVaultChannel, (call) async {
-      final arguments = Map<String, Object?>.from(call.arguments as Map);
-      final key = arguments['key']! as String;
-      switch (call.method) {
-        case 'read':
-          return secureValues[key];
-        case 'write':
-          secureValues[key] = arguments['value']! as String;
-          return true;
-        case 'delete':
-          secureValues.remove(key);
-          return true;
-        default:
-          throw PlatformException(code: 'NOT_IMPLEMENTED');
-      }
-    });
+          final arguments = Map<String, Object?>.from(call.arguments as Map);
+          final key = arguments['key']! as String;
+          switch (call.method) {
+            case 'read':
+              return secureValues[key];
+            case 'write':
+              secureValues[key] = arguments['value']! as String;
+              return true;
+            case 'delete':
+              secureValues.remove(key);
+              return true;
+            default:
+              throw PlatformException(code: 'NOT_IMPLEMENTED');
+          }
+        });
   });
 
   tearDown(() {
@@ -92,64 +90,65 @@ void main() {
     'Keystore-backed URL and imported-file playlists load independently and deduplicate',
     () async {
       await _runWithRealHttpClient(() async {
-      const localContents = '#EXTM3U\n'
-          '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\n'
-          'https://local.example.test/news.m3u8\n';
-      secureValues['local.contents'] = localContents;
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      secureValues['remote.url'] =
-          'http://127.0.0.1:${server.port}/playlist.m3u';
-      server.listen((request) async {
-        request.response.headers.contentType = ContentType.text;
-        request.response.write(
-          '#EXTM3U\n'
-          '#EXTINF:-1 tvg-id="RemoteNews.in" group-title="News",Remote News\n'
-          'https://remote.example.test/news.m3u8\n'
-          '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\n'
-          'https://local.example.test/news.m3u8\n',
-        );
-        await request.response.close();
-      });
-      final engine = CatalogEngine();
-      try {
-        final channels = await engine.fetchUserLiveTvChannels([
-          const UserPlaylistSource(
-            id: 'local',
-            name: 'Imported local',
-            secureContentKey: 'local.contents',
-          ),
-          const UserPlaylistSource(
-            id: 'remote',
-            name: 'Remote provider',
-            secureUrlKey: 'remote.url',
-          ),
-          const UserPlaylistSource(
-            id: 'disabled',
-            name: 'Disabled source',
-            secureUrlKey: 'disabled.url',
-            enabled: false,
-          ),
-        ]);
-        expect(channels, hasLength(2));
-        expect(
-          channels.map((channel) => channel['name']),
-          containsAll(['Remote News', 'Local News']),
-        );
-        expect(
-          channels.map((channel) => channel['userPlaylistId']),
-          containsAll(['remote', 'local']),
-        );
-        expect(
-          channels.where(
-            (channel) =>
-                channel['url'] == 'https://local.example.test/news.m3u8',
-          ),
-          hasLength(1),
-        );
-      } finally {
-        engine.close();
-        await server.close(force: true);
-      }
+        const localContents =
+            '#EXTM3U\n'
+            '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\n'
+            'https://local.example.test/news.m3u8\n';
+        secureValues['local.contents'] = localContents;
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        secureValues['remote.url'] =
+            'http://127.0.0.1:${server.port}/playlist.m3u';
+        server.listen((request) async {
+          request.response.headers.contentType = ContentType.text;
+          request.response.write(
+            '#EXTM3U\n'
+            '#EXTINF:-1 tvg-id="RemoteNews.in" group-title="News",Remote News\n'
+            'https://remote.example.test/news.m3u8\n'
+            '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\n'
+            'https://local.example.test/news.m3u8\n',
+          );
+          await request.response.close();
+        });
+        final engine = CatalogEngine();
+        try {
+          final channels = await engine.fetchUserLiveTvChannels([
+            const UserPlaylistSource(
+              id: 'local',
+              name: 'Imported local',
+              secureContentKey: 'local.contents',
+            ),
+            const UserPlaylistSource(
+              id: 'remote',
+              name: 'Remote provider',
+              secureUrlKey: 'remote.url',
+            ),
+            const UserPlaylistSource(
+              id: 'disabled',
+              name: 'Disabled source',
+              secureUrlKey: 'disabled.url',
+              enabled: false,
+            ),
+          ]);
+          expect(channels, hasLength(2));
+          expect(
+            channels.map((channel) => channel['name']),
+            containsAll(['Remote News', 'Local News']),
+          );
+          expect(
+            channels.map((channel) => channel['userPlaylistId']),
+            containsAll(['remote', 'local']),
+          );
+          expect(
+            channels.where(
+              (channel) =>
+                  channel['url'] == 'https://local.example.test/news.m3u8',
+            ),
+            hasLength(1),
+          );
+        } finally {
+          engine.close();
+          await server.close(force: true);
+        }
       });
     },
   );
@@ -457,92 +456,94 @@ void main() {
     'Live TV failover validates the HLS segment and forwards provider headers',
     () async {
       await _runWithRealHttpClient(() async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final baseUrl = 'http://127.0.0.1:' + server.port.toString();
-      server.listen((request) async {
-        final response = request.response;
-        if (request.uri.path == '/dead.m3u8') {
-          response.statusCode = HttpStatus.notFound;
-          response.headers.contentType = ContentType.html;
-          response.write('<html>not found</html>');
-        } else if (request.uri.path == '/good.m3u8' ||
-            request.uri.path == '/variant.m3u8' ||
-            request.uri.path == '/segment.ts') {
-          final userAgent = request.headers.value(HttpHeaders.userAgentHeader);
-          final referer = request.headers.value(HttpHeaders.refererHeader);
-          if (userAgent != 'MovieBoxLiveTest/1.0' ||
-              referer != 'https://broadcaster.example/') {
-            response.statusCode = HttpStatus.forbidden;
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final baseUrl = 'http://127.0.0.1:' + server.port.toString();
+        server.listen((request) async {
+          final response = request.response;
+          if (request.uri.path == '/dead.m3u8') {
+            response.statusCode = HttpStatus.notFound;
             response.headers.contentType = ContentType.html;
-            response.write('<html>required stream headers missing</html>');
-          } else if (request.uri.path == '/good.m3u8') {
-            response.statusCode = HttpStatus.ok;
-            response.headers.contentType = ContentType(
-              'application',
-              'vnd.apple.mpegurl',
+            response.write('<html>not found</html>');
+          } else if (request.uri.path == '/good.m3u8' ||
+              request.uri.path == '/variant.m3u8' ||
+              request.uri.path == '/segment.ts') {
+            final userAgent = request.headers.value(
+              HttpHeaders.userAgentHeader,
             );
-            response.write(
-              '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=1280x720\n/variant.m3u8\n',
-            );
-          } else if (request.uri.path == '/variant.m3u8') {
-            response.statusCode = HttpStatus.ok;
-            response.headers.contentType = ContentType(
-              'application',
-              'vnd.apple.mpegurl',
-            );
-            response.write(
-              '#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:8,\n/segment.ts\n',
-            );
+            final referer = request.headers.value(HttpHeaders.refererHeader);
+            if (userAgent != 'MovieBoxLiveTest/1.0' ||
+                referer != 'https://broadcaster.example/') {
+              response.statusCode = HttpStatus.forbidden;
+              response.headers.contentType = ContentType.html;
+              response.write('<html>required stream headers missing</html>');
+            } else if (request.uri.path == '/good.m3u8') {
+              response.statusCode = HttpStatus.ok;
+              response.headers.contentType = ContentType(
+                'application',
+                'vnd.apple.mpegurl',
+              );
+              response.write(
+                '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=1280x720\n/variant.m3u8\n',
+              );
+            } else if (request.uri.path == '/variant.m3u8') {
+              response.statusCode = HttpStatus.ok;
+              response.headers.contentType = ContentType(
+                'application',
+                'vnd.apple.mpegurl',
+              );
+              response.write(
+                '#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:8,\n/segment.ts\n',
+              );
+            } else {
+              response.statusCode = HttpStatus.ok;
+              response.headers.contentType = ContentType('video', 'mp2t');
+              response.add(List<int>.filled(188, 0x47));
+            }
           } else {
-            response.statusCode = HttpStatus.ok;
-            response.headers.contentType = ContentType('video', 'mp2t');
-            response.add(List<int>.filled(188, 0x47));
+            response.statusCode = HttpStatus.notFound;
           }
-        } else {
-          response.statusCode = HttpStatus.notFound;
+          await response.close();
+        });
+        final engine = CatalogEngine();
+        final selected = <String, String>{
+          'id': 'NDTV.in',
+          'name': 'NDTV',
+          'url': baseUrl + '/dead.m3u8',
+        };
+        final alternate = <String, String>{
+          ...parseM3uPlaylist(
+            '#EXTM3U\n'
+            '#EXTINF:-1 tvg-id="NDTV.in",NDTV Hindi\n'
+            '#EXTVLCOPT:http-user-agent=MovieBoxLiveTest/1.0\n'
+            '#EXTVLCOPT:http-referrer=https://broadcaster.example/\n'
+            '$baseUrl/good.m3u8\n',
+          ).single,
+          'source': 'Hindi',
+        };
+        try {
+          final candidates = engine.liveTvAlternates(selected, [
+            selected,
+            alternate,
+          ]);
+          expect(candidates, hasLength(2));
+          final probe = await engine.probeLiveTvSources(candidates);
+          final working = probe.working;
+          expect(working?['url'], alternate['url']);
+          expect(
+            probe.failed.map((item) => item['url']),
+            contains(selected['url']),
+          );
+          expect(working?['source'], 'Hindi');
+          expect(
+            (await engine.firstWorkingLiveTvSource(candidates))?['url'],
+            alternate['url'],
+          );
+          expect(working?['userAgent'], 'MovieBoxLiveTest/1.0');
+          expect(working?['referrer'], 'https://broadcaster.example/');
+        } finally {
+          engine.close();
+          await server.close(force: true);
         }
-        await response.close();
-      });
-      final engine = CatalogEngine();
-      final selected = <String, String>{
-        'id': 'NDTV.in',
-        'name': 'NDTV',
-        'url': baseUrl + '/dead.m3u8',
-      };
-      final alternate = <String, String>{
-        ...parseM3uPlaylist(
-          '#EXTM3U\n'
-          '#EXTINF:-1 tvg-id="NDTV.in",NDTV Hindi\n'
-          '#EXTVLCOPT:http-user-agent=MovieBoxLiveTest/1.0\n'
-          '#EXTVLCOPT:http-referrer=https://broadcaster.example/\n'
-          '$baseUrl/good.m3u8\n',
-        ).single,
-        'source': 'Hindi',
-      };
-      try {
-        final candidates = engine.liveTvAlternates(selected, [
-          selected,
-          alternate,
-        ]);
-        expect(candidates, hasLength(2));
-        final probe = await engine.probeLiveTvSources(candidates);
-        final working = probe.working;
-        expect(working?['url'], alternate['url']);
-        expect(
-          probe.failed.map((item) => item['url']),
-          contains(selected['url']),
-        );
-        expect(working?['source'], 'Hindi');
-        expect(
-          (await engine.firstWorkingLiveTvSource(candidates))?['url'],
-          alternate['url'],
-        );
-        expect(working?['userAgent'], 'MovieBoxLiveTest/1.0');
-        expect(working?['referrer'], 'https://broadcaster.example/');
-      } finally {
-        engine.close();
-        await server.close(force: true);
-      }
       });
     },
   );
@@ -591,64 +592,64 @@ void main() {
     'direct stream probe accepts HLS and rejects blocked HTML endpoints',
     () async {
       await _runWithRealHttpClient(() async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      server.listen((request) async {
-        final response = request.response;
-        if (request.uri.path == '/working.m3u8') {
-          response.statusCode = HttpStatus.ok;
-          response.headers.contentType = ContentType(
-            'application',
-            'vnd.apple.mpegurl',
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        server.listen((request) async {
+          final response = request.response;
+          if (request.uri.path == '/working.m3u8') {
+            response.statusCode = HttpStatus.ok;
+            response.headers.contentType = ContentType(
+              'application',
+              'vnd.apple.mpegurl',
+            );
+            response.write('#EXTM3U\n#EXTINF:6,\nsegment.ts\n');
+          } else if (request.uri.path == '/segment.ts') {
+            response.statusCode = HttpStatus.ok;
+            response.headers.contentType = ContentType('video', 'mp2t');
+            response.add(List<int>.filled(188, 0x47));
+          } else if (request.uri.path == '/blocked.m3u8') {
+            response.statusCode = HttpStatus.forbidden;
+            response.headers.contentType = ContentType.html;
+            response.write('<html>blocked</html>');
+          } else {
+            response.statusCode = HttpStatus.ok;
+            response.headers.contentType = ContentType.html;
+            response.write('<!doctype html><html>expired link</html>');
+          }
+          await response.close();
+        });
+        final engine = CatalogEngine();
+        try {
+          expect(
+            await engine.probeDirectStream(
+              StreamLink(
+                url: 'http://127.0.0.1:${server.port}/working.m3u8',
+                title: 'HLS',
+              ),
+            ),
+            isTrue,
           );
-          response.write('#EXTM3U\n#EXTINF:6,\nsegment.ts\n');
-        } else if (request.uri.path == '/segment.ts') {
-          response.statusCode = HttpStatus.ok;
-          response.headers.contentType = ContentType('video', 'mp2t');
-          response.add(List<int>.filled(188, 0x47));
-        } else if (request.uri.path == '/blocked.m3u8') {
-          response.statusCode = HttpStatus.forbidden;
-          response.headers.contentType = ContentType.html;
-          response.write('<html>blocked</html>');
-        } else {
-          response.statusCode = HttpStatus.ok;
-          response.headers.contentType = ContentType.html;
-          response.write('<!doctype html><html>expired link</html>');
+          expect(
+            await engine.probeDirectStream(
+              StreamLink(
+                url: 'http://127.0.0.1:${server.port}/blocked.m3u8',
+                title: 'Blocked HLS',
+              ),
+            ),
+            isFalse,
+          );
+          expect(
+            await engine.probeDirectStream(
+              StreamLink(
+                url: 'http://127.0.0.1:${server.port}/expired',
+                title: 'Expired HTML response',
+              ),
+            ),
+            isFalse,
+          );
+        } finally {
+          engine.close();
+          await server.close(force: true);
         }
-        await response.close();
-      });
-      final engine = CatalogEngine();
-      try {
-        expect(
-          await engine.probeDirectStream(
-            StreamLink(
-              url: 'http://127.0.0.1:${server.port}/working.m3u8',
-              title: 'HLS',
-            ),
-          ),
-          isTrue,
-        );
-        expect(
-          await engine.probeDirectStream(
-            StreamLink(
-              url: 'http://127.0.0.1:${server.port}/blocked.m3u8',
-              title: 'Blocked HLS',
-            ),
-          ),
-          isFalse,
-        );
-        expect(
-          await engine.probeDirectStream(
-            StreamLink(
-              url: 'http://127.0.0.1:${server.port}/expired',
-              title: 'Expired HTML response',
-            ),
-          ),
-          isFalse,
-        );
-      } finally {
-        engine.close();
-        await server.close(force: true);
-      }
       });
     },
   );
@@ -694,80 +695,80 @@ void main() {
     'Stremio magnet tracker hints survive manifest-based stream routing',
     () async {
       await _runWithRealHttpClient(() async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final requestedPaths = <String>[];
-      server.listen((request) async {
-        requestedPaths.add(request.uri.path);
-        request.response.headers.contentType = ContentType.json;
-        if (request.uri.path == '/manifest.json') {
-          request.response.write(
-            jsonEncode({
-              'id': 'org.moviebox.test',
-              'name': 'Cinemeta display name must not control routing',
-              'version': '1.0.0',
-              'types': ['movie'],
-              'idPrefixes': ['tt'],
-              'resources': ['stream'],
-            }),
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final requestedPaths = <String>[];
+        server.listen((request) async {
+          requestedPaths.add(request.uri.path);
+          request.response.headers.contentType = ContentType.json;
+          if (request.uri.path == '/manifest.json') {
+            request.response.write(
+              jsonEncode({
+                'id': 'org.moviebox.test',
+                'name': 'Cinemeta display name must not control routing',
+                'version': '1.0.0',
+                'types': ['movie'],
+                'idPrefixes': ['tt'],
+                'resources': ['stream'],
+              }),
+            );
+          } else if (request.uri.path == '/stream/movie/tt1234567.json') {
+            request.response.write(
+              jsonEncode({
+                'streams': [
+                  {
+                    'name': 'Torrent source',
+                    'infoHash': '0123456789012345678901234567890123456789',
+                    'url':
+                        'magnet:?xt=urn:btih:0123456789012345678901234567890123456789'
+                        '&tr=udp%3A%2F%2Ftracker.example%3A1337%2Fannounce'
+                        '&tr=https%3A%2F%2Ftracker2.example%2Fannounce',
+                    'fileIdx': 2,
+                    'license': 'Public Domain',
+                    'sources': [
+                      'tracker:udp://tracker3.example:6969/announce',
+                      'tracker:udp://tracker.example:1337/announce',
+                    ],
+                  },
+                ],
+              }),
+            );
+          } else {
+            request.response.statusCode = HttpStatus.notFound;
+            request.response.write(jsonEncode({'error': 'unexpected route'}));
+          }
+          await request.response.close();
+        });
+
+        final engine = CatalogEngine();
+        try {
+          final streams = await engine.resolveStreams('movie', 'tt1234567', [
+            ManagedAddon(
+              name: 'Cinemeta display name must not control routing',
+              manifestUrl: 'http://127.0.0.1:${server.port}/manifest.json',
+              baseUrl: 'http://127.0.0.1:${server.port}',
+            ),
+          ]);
+
+          expect(requestedPaths, contains('/manifest.json'));
+          expect(requestedPaths, contains('/stream/movie/tt1234567.json'));
+          expect(streams, hasLength(1));
+          expect(
+            streams.single.infoHash,
+            '0123456789012345678901234567890123456789',
           );
-        } else if (request.uri.path == '/stream/movie/tt1234567.json') {
-          request.response.write(
-            jsonEncode({
-              'streams': [
-                {
-                  'name': 'Torrent source',
-                  'infoHash': '0123456789012345678901234567890123456789',
-                  'url':
-                      'magnet:?xt=urn:btih:0123456789012345678901234567890123456789'
-                      '&tr=udp%3A%2F%2Ftracker.example%3A1337%2Fannounce'
-                      '&tr=https%3A%2F%2Ftracker2.example%2Fannounce',
-                  'fileIdx': 2,
-                  'license': 'Public Domain',
-                  'sources': [
-                    'tracker:udp://tracker3.example:6969/announce',
-                    'tracker:udp://tracker.example:1337/announce',
-                  ],
-                },
-              ],
-            }),
+          expect(streams.single.fileIdx, 2);
+          expect(
+            streams.single.trackers,
+            containsAll(<String>[
+              'udp://tracker.example:1337/announce',
+              'https://tracker2.example/announce',
+              'udp://tracker3.example:6969/announce',
+            ]),
           );
-        } else {
-          request.response.statusCode = HttpStatus.notFound;
-          request.response.write(jsonEncode({'error': 'unexpected route'}));
+        } finally {
+          engine.close();
+          await server.close(force: true);
         }
-        await request.response.close();
-      });
-
-      final engine = CatalogEngine();
-      try {
-        final streams = await engine.resolveStreams('movie', 'tt1234567', [
-          ManagedAddon(
-            name: 'Cinemeta display name must not control routing',
-            manifestUrl: 'http://127.0.0.1:${server.port}/manifest.json',
-            baseUrl: 'http://127.0.0.1:${server.port}',
-          ),
-        ]);
-
-        expect(requestedPaths, contains('/manifest.json'));
-        expect(requestedPaths, contains('/stream/movie/tt1234567.json'));
-        expect(streams, hasLength(1));
-        expect(
-          streams.single.infoHash,
-          '0123456789012345678901234567890123456789',
-        );
-        expect(streams.single.fileIdx, 2);
-        expect(
-          streams.single.trackers,
-          containsAll(<String>[
-            'udp://tracker.example:1337/announce',
-            'https://tracker2.example/announce',
-            'udp://tracker3.example:6969/announce',
-          ]),
-        );
-      } finally {
-        engine.close();
-        await server.close(force: true);
-      }
       });
     },
   );

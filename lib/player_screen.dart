@@ -1896,10 +1896,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             case TvRemotePlaybackCommand.play:
               if (!isPlaying) {
                 unawaited(
-                  _playMedia3Native(
-                    controller,
-                    reason: 'TV media play key',
-                  ),
+                  _playMedia3Native(controller, reason: 'TV media play key'),
                 );
               }
               break;
