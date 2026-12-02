@@ -12,7 +12,7 @@ String sanitizeMovieBoxLogMessage(Object? value) {
       caseSensitive: false,
     ): '<redacted URL>',
     RegExp(
-      r'(?<![A-Za-z0-9])(?:access[_-]?token|refresh[_-]?token|token|authorization|proxy-authorization|cookie|set-cookie|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*[^&\s,;]+',
+      r'(?<![A-Za-z0-9])(?:access[_-]?token|refresh[_-]?token|token|authorization|proxy-authorization|cookie|set-cookie|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?[^&\s,;]+',
       caseSensitive: false,
     ): '<redacted credential>',
     RegExp(
