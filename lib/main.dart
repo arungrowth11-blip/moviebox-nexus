@@ -2042,10 +2042,16 @@ class CatalogEngine {
             final cachedCountries = cached['countries'];
             // Do not treat a previously cached empty/partial response as fresh:
             // that can freeze every channel as "Country not tagged" for 7 days.
+            final cachedFeeds = cached['feeds'];
+            final cachedLanguages = cached['languages'];
             if (cachedChannels is Map &&
                 cachedChannels.isNotEmpty &&
                 cachedCountries is Map &&
-                cachedCountries.isNotEmpty) {
+                cachedCountries.isNotEmpty &&
+                cachedFeeds is Map &&
+                cachedFeeds.isNotEmpty &&
+                cachedLanguages is Map &&
+                cachedLanguages.isNotEmpty) {
               return cached;
             }
           }
@@ -2074,6 +2080,8 @@ class CatalogEngine {
       readJson('https://iptv-org.github.io/api/channels.json'),
       readJson('https://iptv-org.github.io/api/countries.json'),
       readJson('https://iptv-org.github.io/api/categories.json'),
+      readJson('https://iptv-org.github.io/api/feeds.json'),
+      readJson('https://iptv-org.github.io/api/languages.json'),
     ]);
     final channelIndex = <String, dynamic>{};
     final channelNameIndex = <String, dynamic>{};
@@ -2085,6 +2093,7 @@ class CatalogEngine {
         if (id.isEmpty || item['is_nsfw'] == true) continue;
         final metadata = <String, dynamic>{
           'country': (item['country'] ?? '').toString().toUpperCase(),
+          'website': (item['website'] ?? '').toString(),
           'categories': item['categories'] is List
               ? (item['categories'] as List).map((v) => v.toString()).toList()
               : <String>[],
@@ -2138,11 +2147,44 @@ class CatalogEngine {
     }
     // Merge stale data when an upstream JSON endpoint is temporarily
     // unavailable. Never overwrite a good index with an empty response.
+    final feedIndex = <String, dynamic>{};
+    if (values[3] is List) {
+      for (final raw in values[3] as List) {
+        if (raw is! Map) continue;
+        final item = Map<String, dynamic>.from(raw);
+        final channelId = normalizeIptvChannelId(
+          (item['channel'] ?? '').toString(),
+        );
+        final rawLanguages = item['languages'];
+        if (channelId.isEmpty || rawLanguages is! List) continue;
+        final existing = feedIndex[channelId] is List
+            ? List<String>.from(feedIndex[channelId] as List)
+            : <String>[];
+        existing.addAll(
+          rawLanguages.map((value) => value.toString().trim()).where(
+            (value) => value.isNotEmpty,
+          ),
+        );
+        feedIndex[channelId] = existing.toSet().toList(growable: false);
+      }
+    }
+    final languageIndex = <String, dynamic>{};
+    if (values[4] is List) {
+      for (final raw in values[4] as List) {
+        if (raw is! Map) continue;
+        final item = Map<String, dynamic>.from(raw);
+        final code = (item['code'] ?? '').toString().trim().toLowerCase();
+        final name = (item['name'] ?? '').toString().trim();
+        if (code.isNotEmpty && name.isNotEmpty) languageIndex[code] = name;
+      }
+    }
     final cached = await _readCachedLiveTvMetadata(metadataFile);
     final cachedChannels = cached['channels'];
     final cachedNames = cached['channelNames'];
     final cachedCountries = cached['countries'];
     final cachedCategories = cached['categories'];
+    final cachedFeeds = cached['feeds'];
+    final cachedLanguages = cached['languages'];
     if (channelIndex.isEmpty && cachedChannels is Map) {
       channelIndex.addAll(Map<String, dynamic>.from(cachedChannels));
     }
@@ -2155,12 +2197,20 @@ class CatalogEngine {
     if (categoryIndex.isEmpty && cachedCategories is Map) {
       categoryIndex.addAll(Map<String, dynamic>.from(cachedCategories));
     }
+    if (feedIndex.isEmpty && cachedFeeds is Map) {
+      feedIndex.addAll(Map<String, dynamic>.from(cachedFeeds));
+    }
+    if (languageIndex.isEmpty && cachedLanguages is Map) {
+      languageIndex.addAll(Map<String, dynamic>.from(cachedLanguages));
+    }
     final metadata = <String, dynamic>{
-      'schemaVersion': 3,
+      'schemaVersion': 4,
       'channels': channelIndex,
       'channelNames': channelNameIndex,
       'countries': countryIndex,
       'categories': categoryIndex,
+      'feeds': feedIndex,
+      'languages': languageIndex,
       'updatedAt': DateTime.now().toUtc().toIso8601String(),
     };
     // A network outage must not replace a valid cache with empty metadata.
@@ -2185,6 +2235,12 @@ class CatalogEngine {
         : <String, dynamic>{};
     final categoryIndex = metadata['categories'] is Map
         ? Map<String, dynamic>.from(metadata['categories'] as Map)
+        : <String, dynamic>{};
+    final feedIndex = metadata['feeds'] is Map
+        ? Map<String, dynamic>.from(metadata['feeds'] as Map)
+        : <String, dynamic>{};
+    final languageIndex = metadata['languages'] is Map
+        ? Map<String, dynamic>.from(metadata['languages'] as Map)
         : <String, dynamic>{};
     final channelNameIndex = metadata['channelNames'] is Map
         ? Map<String, dynamic>.from(metadata['channelNames'] as Map)
@@ -2250,8 +2306,22 @@ class CatalogEngine {
             (id) => (categoryIndex[id] ?? id.replaceAll('-', ' ')).toString(),
           )
           .toList();
+      final explicitLanguage = (channel['language'] ?? '').trim();
+      final rawFeedLanguages = feedIndex[id];
+      final feedLanguageCodes = rawFeedLanguages is List
+          ? rawFeedLanguages.map((value) => value.toString().toLowerCase()).toSet().toList()
+          : <String>[];
+      final languageNames = feedLanguageCodes
+          .map((code) => (languageIndex[code] ?? code).toString())
+          .toList();
+      final displayLanguage = explicitLanguage.isNotEmpty
+          ? explicitLanguage
+          : languageNames.join(', ');
       return <String, String>{
         ...channel,
+        'language': displayLanguage,
+        'languageCodes': feedLanguageCodes.join('|'),
+        'broadcasterWebsite': (channelMeta['website'] ?? '').toString(),
         'country': countryCode,
         'countryCode': countryCode,
         'countryName':
