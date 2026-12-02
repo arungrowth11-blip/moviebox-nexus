@@ -45,6 +45,39 @@ String liveTvAccessStateLabel({
   }
 }
 
+
+/// Prefer explicit playlist language metadata. When absent, use the
+/// iptv-org feed's declared ISO 639-3 language codes and its language index.
+String resolveLiveTvLanguageLabels({
+  required String explicitLanguage,
+  required Iterable<String> feedLanguageCodes,
+  required Map<String, dynamic> languageNames,
+}) {
+  final explicit = explicitLanguage.trim();
+  if (explicit.isNotEmpty) return explicit;
+  final names = feedLanguageCodes
+      .map((code) => code.trim().toLowerCase())
+      .where((code) => code.isNotEmpty)
+      .map((code) => (languageNames[code] ?? code).toString())
+      .toSet()
+      .toList();
+  return names.join(', ');
+}
+
+/// Directory website URLs are untrusted metadata. Only HTTPS destinations
+/// may be opened, and the UI must label them as directory-listed rather than
+/// independently verified official links.
+Uri? parseDirectoryWebsite(String raw) {
+  final uri = Uri.tryParse(raw.trim());
+  if (uri == null ||
+      uri.scheme.toLowerCase() != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) {
+    return null;
+  }
+  return uri;
+}
+
 /// EPG values are display data only; missing programmes remain absent.
 List<String> liveTvEpgDisplayLines(Map<String, String> channel) {
   final now = (channel['nowProgramme'] ?? '').trim();
