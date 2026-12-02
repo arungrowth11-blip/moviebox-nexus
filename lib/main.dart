@@ -2306,17 +2306,15 @@ class CatalogEngine {
             (id) => (categoryIndex[id] ?? id.replaceAll('-', ' ')).toString(),
           )
           .toList();
-      final explicitLanguage = (channel['language'] ?? '').trim();
       final rawFeedLanguages = feedIndex[id];
       final feedLanguageCodes = rawFeedLanguages is List
           ? rawFeedLanguages.map((value) => value.toString().toLowerCase()).toSet().toList()
           : <String>[];
-      final languageNames = feedLanguageCodes
-          .map((code) => (languageIndex[code] ?? code).toString())
-          .toList();
-      final displayLanguage = explicitLanguage.isNotEmpty
-          ? explicitLanguage
-          : languageNames.join(', ');
+      final displayLanguage = resolveLiveTvLanguageLabels(
+        explicitLanguage: channel['language'] ?? '',
+        feedLanguageCodes: feedLanguageCodes,
+        languageNames: languageIndex,
+      );
       return <String, String>{
         ...channel,
         'language': displayLanguage,
@@ -5270,8 +5268,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                       final c = filtered[i];
                       final logo = c['logo'] ?? '';
                       final status = _statusForChannel(c);
+                      final directoryWebsite = parseDirectoryWebsite(
+                        c['broadcasterWebsite'] ?? '',
+                      );
                       final isPlayable = status.startsWith('Playable');
-                      final isUnavailable = status.startsWith('Unavailable');
+                      final isUnavailable =
+                          status.startsWith('Unavailable') ||
+                          status.startsWith('Offline') ||
+                          status.startsWith('Region-limited') ||
+                          status.startsWith('Paid — subscription required');
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: _Card(
@@ -5341,6 +5346,27 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                       style: const TextStyle(
                                         color: _textPri,
                                         fontSize: 10,
+                                      ),
+                                    ),
+                                  ),
+                                if (directoryWebsite != null)
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      onPressed: () async {
+                                        try {
+                                          await launchUrl(
+                                            directoryWebsite,
+                                            mode: LaunchMode.externalApplication,
+                                          );
+                                        } catch (_) {}
+                                      },
+                                      icon: const Icon(
+                                        Icons.open_in_new,
+                                        size: 12,
+                                      ),
+                                      label: const Text(
+                                        'Directory-listed broadcaster website',
                                       ),
                                     ),
                                   ),
