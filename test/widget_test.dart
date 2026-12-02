@@ -80,9 +80,9 @@ void main() {
   test(
     'Keystore-backed URL and imported-file playlists load independently and deduplicate',
     () async {
-      const localContents = '#EXTM3U\\n'
-          '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\\n'
-          'https://local.example.test/news.m3u8\\n';
+      const localContents = '#EXTM3U\n'
+          '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\n'
+          'https://local.example.test/news.m3u8\n';
       secureValues['local.contents'] = localContents;
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       secureValues['remote.url'] =
@@ -90,11 +90,11 @@ void main() {
       server.listen((request) async {
         request.response.headers.contentType = ContentType.text;
         request.response.write(
-          '#EXTM3U\\n'
-          '#EXTINF:-1 tvg-id="RemoteNews.in" group-title="News",Remote News\\n'
-          'https://remote.example.test/news.m3u8\\n'
-          '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\\n'
-          'https://local.example.test/news.m3u8\\n',
+          '#EXTM3U\n'
+          '#EXTINF:-1 tvg-id="RemoteNews.in" group-title="News",Remote News\n'
+          'https://remote.example.test/news.m3u8\n'
+          '#EXTINF:-1 tvg-id="LocalNews.in" group-title="News",Local News\n'
+          'https://local.example.test/news.m3u8\n',
         );
         await request.response.close();
       });
