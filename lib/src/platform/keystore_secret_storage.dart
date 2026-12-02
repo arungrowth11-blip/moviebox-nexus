@@ -11,9 +11,11 @@ abstract interface class SecretStorage {
 /// New secrets are encrypted by Android Keystore AES-GCM and stored beneath
 /// noBackupFilesDir. Legacy plugin values are read/deleted only during migration.
 class KeystoreSecretStorage implements SecretStorage {
-  KeystoreSecretStorage({MethodChannel? channel, FlutterSecureStorage? legacyStorage})
-      : _channel = channel ?? const MethodChannel('moviebox_nexus/secret_vault'),
-        _legacyStorage = legacyStorage ?? const FlutterSecureStorage();
+  KeystoreSecretStorage({
+    MethodChannel? channel,
+    FlutterSecureStorage? legacyStorage,
+  }) : _channel = channel ?? const MethodChannel('moviebox_nexus/secret_vault'),
+       _legacyStorage = legacyStorage ?? const FlutterSecureStorage();
 
   final MethodChannel _channel;
   final FlutterSecureStorage _legacyStorage;
@@ -24,7 +26,10 @@ class KeystoreSecretStorage implements SecretStorage {
 
   @override
   Future<void> write({required String key, required String value}) async {
-    await _channel.invokeMethod<bool>('write', <String, Object>{'key': key, 'value': value});
+    await _channel.invokeMethod<bool>('write', <String, Object>{
+      'key': key,
+      'value': value,
+    });
   }
 
   @override
