@@ -76,6 +76,58 @@ void main() {
     );
   });
 
+
+  group('Live TV metadata mapping', () {
+    test('uses explicit M3U language before feed language', () {
+      expect(
+        resolveLiveTvLanguageLabels(
+          explicitLanguage: 'Hindi',
+          feedLanguageCodes: ['eng'],
+          languageNames: {'eng': 'English'},
+        ),
+        'Hindi',
+      );
+    });
+
+    test('maps declared feed ISO codes through the language index', () {
+      expect(
+        resolveLiveTvLanguageLabels(
+          explicitLanguage: '',
+          feedLanguageCodes: ['eng', 'hin', 'fra'],
+          languageNames: {
+            'eng': 'English',
+            'hin': 'Hindi',
+            'fra': 'French',
+          },
+        ),
+        'English, Hindi, French',
+      );
+    });
+
+    test('keeps an unknown declared language code rather than guessing', () {
+      expect(
+        resolveLiveTvLanguageLabels(
+          explicitLanguage: '',
+          feedLanguageCodes: ['zzx'],
+          languageNames: const {},
+        ),
+        'zzx',
+      );
+    });
+
+    test('rejects non-HTTPS or credential-bearing directory websites', () {
+      expect(parseDirectoryWebsite('http://broadcaster.example'), isNull);
+      expect(
+        parseDirectoryWebsite('https://user:pass@broadcaster.example'),
+        isNull,
+      );
+      expect(
+        parseDirectoryWebsite('https://broadcaster.example/watch'),
+        Uri.parse('https://broadcaster.example/watch'),
+      );
+    });
+  });
+
   test('renders declared EPG now/next without inventing empty programmes', () {
     expect(
       liveTvEpgDisplayLines(<String, String>{
