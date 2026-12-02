@@ -1337,8 +1337,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg python3-libtorrent
+          apt_installed=0
+          for attempt in $(seq 1 5); do
+            if sudo apt-get update -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -qq &&
+              sudo apt-get install -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends ffmpeg python3-libtorrent; then
+              apt_installed=1
+              break
+            fi
+            echo "::warning::Ubuntu package installation attempt $attempt/5 failed; retrying."
+            sleep $((attempt * 5))
+          done
+          if [ "$apt_installed" -ne 1 ]; then
+            echo "::error::Unable to install ffmpeg and python3-libtorrent after bounded retries."
+            exit 1
+          fi
 
           seed_dir="$RUNNER_TEMP/moviebox-local-seed"
           state_file="$RUNNER_TEMP/moviebox-local-seed.json"
