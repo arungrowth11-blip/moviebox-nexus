@@ -62,6 +62,14 @@ bool playlistTextContainsCredentials(String contents) {
   return false;
 }
 
+/// Public catalogues are cached only when the complete document is free
+/// of credential-bearing URLs, auth directives and malformed header blocks.
+bool publicPlaylistDocumentIsCacheable(String contents) {
+  return contents.trim().isNotEmpty &&
+      !playlistTextContainsCredentials(contents) &&
+      !playlistTextHasMalformedAuthDirective(contents);
+}
+
 bool playlistTextHasMalformedAuthDirective(String contents) {
   for (final raw in contents.replaceFirst('\uFEFF','').split(RegExp(r'\r?\n'))) {
     final line=raw.trim();
