@@ -42,7 +42,10 @@ class PlaybackDiagnosticStoreTest {
             "Set-Cookie: refresh=private-set-cookie; HttpOnly; Secure",
             "Proxy-Authorization: Basic private-proxy-auth",
             "X-DRM-License: private-license-secret",
-            "Licence-Key: private-licence-key"
+            "X-DRM-License-URL: https://licence.example/private-key",
+            "Licence-Key: private-licence-key",
+            "session_cookie=private-session-cookie",
+            "cookie_token=private-cookie-token"
         ).joinToString("\n")
 
         val safe = PlaybackDiagnosticRedactor.sanitize(raw)
@@ -61,7 +64,11 @@ class PlaybackDiagnosticStoreTest {
             "private-set-cookie",
             "private-proxy-auth",
             "private-license-secret",
-            "private-licence-key"
+            "private-licence-key",
+            "licence.example",
+            "private-key",
+            "private-session-cookie",
+            "private-cookie-token"
         ).forEach { secret -> assertFalse(safe.contains(secret)) }
         assertTrue(safe.contains("<redacted>"))
     }
