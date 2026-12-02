@@ -1942,6 +1942,15 @@ class CatalogEngine {
     try {
       if (await legacyCache.exists()) await legacyCache.delete();
     } catch (_) {}
+    // If the old plaintext cache cannot be retired, do not read or write any
+    // built-in feed cache during this session. User sources remain available
+    // from their Keystore vault.
+    if (await legacyCache.exists()) {
+      return enrichLiveTvChannels(
+        await userChannelsFuture,
+        await _loadLiveTvMetadata(forceRefresh: forceRefresh),
+      );
+    }
     final cacheFile = File(support.path + '/live_tv_multi_source_v4.m3u');
     String? cachedBody;
     DateTime? cacheTime;
@@ -2023,8 +2032,7 @@ class CatalogEngine {
     );
     final sourceBodies = <String, String>{
       for (final item in responses.whereType<MapEntry<String, String>>())
-        if (!playlistTextContainsCredentials(item.value) &&
-            !playlistTextHasMalformedAuthDirective(item.value))
+        if (publicPlaylistDocumentIsCacheable(item.value))
           item.key: item.value,
     };
     final merged = mergeLiveTvPlaylists(sourceBodies);
