@@ -26,8 +26,10 @@ class SanitizerTests(unittest.TestCase):
     def test_redacts_lowercase_base32_ipv6_and_android_storage_aliases(self) -> None:
         lower_base32_hash = "c" * 32
         ipv6 = "2001:db8::1"
+        long_compressed_ipv6 = "2001:db8:85a3::8a2e:370:7334"
+        full_ipv6 = "2001:0db8:0000:0000:0000:ff00:0042:8329"
         raw = (
-            f"{lower_base32_hash} {ipv6} "
+            f"{lower_base32_hash} {ipv6} {long_compressed_ipv6} {full_ipv6} "
             "/sdcard/Movies/private.mkv "
             "/mnt/sdcard/Android/data/com.moviebox/cache "
             "/storage/self/primary/Download/private.zip "
@@ -38,6 +40,8 @@ class SanitizerTests(unittest.TestCase):
         for secret in (
             lower_base32_hash,
             ipv6,
+            long_compressed_ipv6,
+            full_ipv6,
             "/sdcard/",
             "/mnt/sdcard/",
             "/storage/self/primary/",
