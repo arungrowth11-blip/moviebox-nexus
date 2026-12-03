@@ -27,3 +27,17 @@ GitHub Actions runs formatting, analysis, tests, and release APK packaging. A su
 - Popular Movies and Popular Series are labeled honestly rather than presenting a global fallback as an India-specific Top 10.
 - Direct HTTP(S) streams can play in the built-in player or be sent explicitly to VLC. Raw torrent/magnet results are not sent to Stremio/VLC because they require a debrid/TorrServer resolver to produce a playable HTTP stream.
 - Addon stream requests are parallelized with per-addon timeouts and deduplication. Comet is offered as an optional configure-first source; its generated manifest can be added by the user.
+
+
+## India and worldwide catalogue behavior
+
+- Home reads Indian movie and series shelves from catalogues declared by configured Stremio-compatible addon manifests, including the seeded IndiaStreams manifest. Empty or offline catalogues remain empty and show retry/configuration guidance; no sample titles or stream URLs are inserted.
+- OTT Hubs discovers provider catalogues from configured addon manifests. A catalogue feed supplies metadata only unless a separate addon/provider declares playable stream resources.
+- The optional Indian Cinema community catalogue supports multiple Indian languages and requires the user's own TMDB credential during its external configuration flow. Its generated manifest must be installed by the user in Addons.
+- Global popular rows and genre rails are explicitly labelled Global and are not presented as India-specific rankings.
+- Historical Indian restricted-service names are shown only in an informational register. They are not installed as addons or offered as stream/playback routes. The February 2026 group is marked as press-reported rather than an official published MIB list.
+
+
+- Universal Search queries global Cinemeta plus configured addon catalogues only when their manifests explicitly declare the Stremio search extra. Addons without search capability are not probed with guessed routes.
+- The Home OTT dock only displays built-in brands with a declared catalogue feed. Other configured providers appear through manifest-driven OTT Hubs/India shelves rather than empty provider placeholders.
+- Global series are also discoverable through genre-specific shelves; configured OTT/addon catalogues remain available in OTT Hubs.

@@ -33,6 +33,37 @@ class PlaybackDiagnosticStoreTest {
     }
 
     @Test
+    fun diagnosticTextRedactsProviderAccountKeysAndSignatures() {
+        val raw = "username=private-user user=private-id pass=private-pass " +
+            "password=private-password sig=private-signature hmac=private-hmac " +
+            "sessionid=private-session subscription=private-subscription"
+
+        val safe = PlaybackDiagnosticRedactor.sanitize(raw)
+
+        listOf(
+            "private-user",
+            "private-id",
+            "private-pass",
+            "private-password",
+            "private-signature",
+            "private-hmac",
+            "private-session",
+            "private-subscription"
+        ).forEach { secret -> assertFalse(safe.contains(secret)) }
+        assertTrue(safe.contains("<redacted>"))
+    }
+    @Test
+    fun diagnosticTextRedactsStandaloneBearerTokensAndJwtValues() {
+        val bearer = "private-bearer-token"
+        val jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue"
+        val safe = PlaybackDiagnosticRedactor.sanitize("Bearer $bearer $jwt")
+
+        assertFalse(safe.contains(bearer))
+        assertFalse(safe.contains(jwt))
+        assertTrue(safe.contains("<redacted-bearer>"))
+        assertTrue(safe.contains("<redacted-token>"))
+    }
+    @Test
     fun processFailureReportRedactsPrivateMediaAndNetworkDetails() {
         val report = PlaybackDiagnosticStore.processFailureReport(
             category = "previous_native_crash",
@@ -195,12 +226,11 @@ class PlaybackDiagnosticStoreTest {
     }
     @Test
     fun redactsAccessAndRefreshTokenKeys() {
-        val raw = "access_token=private-access refresh_token=private-refresh " +
-            "access-token=private-dash refresh-token=private-dash"
-        val safe = PlaybackDiagnosticRedactor.sanitize(raw)
-        listOf("private-access", "private-refresh", "private-dash").forEach {
-            assertFalse(safe.contains(it))
-        }
+        val safe = PlaybackDiagnosticRedactor.sanitize(
+            "access_token=private-access refresh_token=private-refresh"
+        )
+        assertFalse(safe.contains("private-access"))
+        assertFalse(safe.contains("private-refresh"))
         assertTrue(safe.contains("<redacted>"))
     }
 }

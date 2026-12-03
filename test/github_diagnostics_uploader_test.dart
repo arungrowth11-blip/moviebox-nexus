@@ -79,7 +79,7 @@ void main() {
           'subscription=private-subscription',
           'sig=private-signature',
           'hmac=private-hmac',
-          'Bearer private-bearer',
+          'Bearer private-bearer-token',
           'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.signaturevalue',
           'Authorization: Bearer private-value',
           '/data/user/0/com.moviebox.nexus/files/private.json',
