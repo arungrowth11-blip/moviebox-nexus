@@ -199,6 +199,7 @@ class GitHubDiagnosticsUploader {
         'Diagnostic report is empty or exceeds the safe size limit.',
       );
     }
+    _validateSanitizedReport(reportJson);
     validateSanitizedReport(reportJson);
 
     final uploadedIds = await _readUploadedReportIds();
@@ -392,7 +393,10 @@ class GitHubDiagnosticsUploader {
   }
 
   @visibleForTesting
-  static void validateSanitizedReport(String reportJson) {
+  static void validateSanitizedReport(String reportJson) =>
+      _validateSanitizedReport(reportJson);
+
+  static void _validateSanitizedReport(String reportJson) {
     final decoded = jsonDecode(reportJson);
     if (decoded is! Map || decoded['schemaVersion'] != 1) {
       throw StateError('Unsupported playback diagnostic report format.');
@@ -405,7 +409,7 @@ class GitHubDiagnosticsUploader {
       RegExp(r'\b[a-fA-F0-9]{40}\b'),
       RegExp(r'\b[A-Z2-7]{32}\b', caseSensitive: false),
       RegExp(
-        r'(?:(?:[0-9a-f]{1,4}:){1,7}|:)(?::[0-9a-f]{1,4}){1,7}|::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}',
+        r'(?<![0-9a-f:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}|::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:|::)(?![0-9a-f:])',
         caseSensitive: false,
       ),
       RegExp(
@@ -413,7 +417,7 @@ class GitHubDiagnosticsUploader {
         caseSensitive: false,
       ),
       RegExp(
-        r'\b(?:token|authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*[^\s,;]+',
+        r'(?<![A-Za-z0-9])(?:access[_-]?token|refresh[_-]?token|token|authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*[^\s,;]+',
         caseSensitive: false,
       ),
       RegExp(r'\bBearer\s+[A-Za-z0-9._~+/-]+=*', caseSensitive: false),
