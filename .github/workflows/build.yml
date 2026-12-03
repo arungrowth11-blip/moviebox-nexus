@@ -2,7 +2,7 @@ name: Build MovieBox Nexus OS APK
 
 on:
   push:
-    branches: [main, master, fix/auto-failure-diagnostics-20261125, feat/android-tv-player-navigation-20261129]
+    branches: [main, master]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
