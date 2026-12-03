@@ -377,9 +377,10 @@ void main() {
   });
 
   test(
-    'Live TV quarantine persists and returns expired feeds for revalidation',
+    'Live TV quarantine is session-local and never restores provider URLs',
     () async {
       SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
       final registry = LiveTvHealthRegistry();
       await registry.load();
       const url = 'https://example.test/channel.m3u8';
@@ -389,20 +390,26 @@ void main() {
         'userAgent': 'MovieBoxTest/1.0',
       };
 
-      await registry.quarantine([channel], duration: Duration.zero);
+      await registry.quarantine([channel]);
       expect(registry.isQuarantined(url), isTrue);
-      expect(registry.dueForRecheck(limit: 6), hasLength(1));
-
-      final restored = LiveTvHealthRegistry();
-      await restored.load();
-      expect(restored.isQuarantined(url), isTrue);
-      final due = restored.dueForRecheck(limit: 6);
+      final due = registry.dueForRecheck(
+        now: DateTime.now().add(const Duration(minutes: 21)),
+        limit: 6,
+      );
+      expect(due, hasLength(1));
       expect(due.single['url'], url);
       expect(due.single['userAgent'], 'MovieBoxTest/1.0');
 
-      await restored.markHealthy(url);
+      // A fresh registry must not recover URLs or provider headers from disk.
+      final restored = LiveTvHealthRegistry();
+      await restored.load();
       expect(restored.isQuarantined(url), isFalse);
       expect(restored.dueForRecheck(limit: 6), isEmpty);
+      expect(preferences.getString('moviebox_live_tv_health_v1'), isNull);
+
+      await registry.markHealthy(url);
+      expect(registry.isQuarantined(url), isFalse);
+      expect(registry.dueForRecheck(limit: 6), isEmpty);
     },
   );
 
@@ -670,6 +677,7 @@ void main() {
                       '&tr=udp%3A%2F%2Ftracker.example%3A1337%2Fannounce'
                       '&tr=https%3A%2F%2Ftracker2.example%2Fannounce',
                   'fileIdx': 2,
+                  'license': 'Public Domain',
                   'sources': [
                     'tracker:udp://tracker3.example:6969/announce',
                     'tracker:udp://tracker.example:1337/announce',
