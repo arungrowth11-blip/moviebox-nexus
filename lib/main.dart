@@ -4977,9 +4977,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             working['providerCredentialsPresent'] == 'true' ||
             (working['authorization'] ?? '').isNotEmpty ||
             (working['cookie'] ?? '').isNotEmpty ||
-            playlistUriContainsCredentials(
-              Uri.tryParse(workingUrl) ?? Uri(),
-            );
+            playlistUriContainsCredentials(Uri.tryParse(workingUrl) ?? Uri());
         if (workingUrl.isNotEmpty) {
           _channelStatusByUrl[workingUrl] = entitlementVerified
               ? 'Playable with entitlement · provider authentication, entitlement and stream probe passed'
@@ -5371,7 +5369,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                       fontSize: 11,
                                     ),
                                   ),
-                                if ((c['nextProgramme'] ?? '').trim().isNotEmpty)
+                                if ((c['nextProgramme'] ?? '')
+                                    .trim()
+                                    .isNotEmpty)
                                   Text(
                                     'NEXT · ${c['nextProgramme']}',
                                     maxLines: 1,
