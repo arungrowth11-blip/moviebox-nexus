@@ -1881,7 +1881,13 @@ class CatalogEngine {
               return <Map<String, String>>[];
             }
             body = await file.readAsString();
-            sourceCredentialsPresent = playlistTextContainsCredentials(body);
+            // Credential-bearing playlist files are rejected from plaintext
+            // imports; users must use a provider HTTPS URL stored in the vault
+            // or an already encrypted secureContentKey import.
+            if (playlistTextContainsCredentials(body)) {
+              return <Map<String, String>>[];
+            }
+            sourceCredentialsPresent = false;
           } else if (source.url.isNotEmpty) {
             final uri = Uri.tryParse(source.url.trim());
             // A credential-bearing URL must first be moved to the encrypted
