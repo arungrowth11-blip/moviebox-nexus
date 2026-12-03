@@ -417,6 +417,10 @@ class GitHubDiagnosticsUploader {
         r'(?<![A-Za-z0-9])(?:access[_-]?token|refresh[_-]?token|token|authorization|password|passwd|pass|secret|api[_-]?key|username|user|session(?:id)?|subscription(?:key)?|signature|sig|hmac|clientsecret)\s*[:=]\s*[^\s,;]+',
         caseSensitive: false,
       ),
+      RegExp(r'\\bBearer\\s+[A-Za-z0-9._~+/-]+=*', caseSensitive: false),
+      RegExp(
+        r'(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])',
+      ),
     ];
     if (forbidden.any((pattern) => pattern.hasMatch(reportJson))) {
       throw StateError(
