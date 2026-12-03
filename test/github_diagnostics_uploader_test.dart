@@ -85,6 +85,10 @@ void main() {
           '/data/user/0/com.moviebox.nexus/files/private.json',
           '/storage/emulated/0/Download/private.mkv',
           '2001:db8:85a3::8a2e:370:7334',
+          '2001:db8::1',
+          'fe80::1',
+          '::1',
+          '2001:0db8:0000:0000:0000:ff00:0042:8329',
         ];
 
         for (final value in forbiddenValues) {
