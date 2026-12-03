@@ -157,6 +157,36 @@ void main() {
   });
 
   test(
+    'credential-bearing playlists remain pending without entitlement proof',
+    () {
+      const playlist =
+          '#EXTM3U\n'
+          '#EXTINF:-1 tvg-id="PrivateProvider.test",Provider test channel\n'
+          'https://provider.example/live.m3u8?username=unit-test&password=not-a-real-secret\n';
+      final channel = parseM3uPlaylist(playlist).single;
+      expect(channel['providerCredentialsPresent'], 'true');
+      expect(channel['providerAuthenticated'], 'false');
+      expect(channel['providerEntitlementVerified'], 'false');
+      expect(channel['accessState'], 'paid_subscription_pending');
+    },
+  );
+
+  test(
+    'public channels remain community candidates without entitlement claims',
+    () {
+      const playlist =
+          '#EXTM3U\n'
+          '#EXTINF:-1 tvg-id="Public.test",Public test channel\n'
+          'https://public.example/live.m3u8\n';
+      final channel = parseM3uPlaylist(playlist).single;
+      expect(channel['providerCredentialsPresent'], 'false');
+      expect(channel['providerAuthenticated'], 'false');
+      expect(channel['providerEntitlementVerified'], 'false');
+      expect(channel['accessState'], 'community_unverified');
+    },
+  );
+
+  test(
     'country and category filters combine without fuzzy metadata matching',
     () {
       final channels = <Map<String, String>>[
@@ -319,6 +349,8 @@ void main() {
           '1 1 international': {
             'country': 'UA',
             'categories': ['general'],
+            'languages': ['ukr'],
+            'website': 'https://broadcaster.example/',
           },
           '3abn': {
             'country': 'US',
@@ -328,6 +360,7 @@ void main() {
         },
         'countries': countries,
         'categories': categories,
+        'languages': {'ukr': 'Ukrainian'},
       },
     );
 
@@ -344,6 +377,9 @@ void main() {
     expect(enriched[4]['countryName'], 'Ukraine');
     expect(enriched[4]['countryCode'], 'UA');
     expect(enriched[4]['categoryNames'], 'General');
+    expect(enriched[4]['language'], 'Ukrainian');
+    expect(enriched[4]['languageCodes'], 'ukr');
+    expect(enriched[4]['officialUrl'], 'https://broadcaster.example/');
     expect(enriched[5]['countryName'], 'United States');
     expect(enriched[5]['countryCode'], 'US');
     expect(enriched[5]['categoryNames'], 'Religious');
@@ -377,9 +413,10 @@ void main() {
   });
 
   test(
-    'Live TV quarantine persists and returns expired feeds for revalidation',
+    'Live TV quarantine is session-local and never restores provider URLs',
     () async {
       SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
       final registry = LiveTvHealthRegistry();
       await registry.load();
       const url = 'https://example.test/channel.m3u8';
@@ -389,20 +426,26 @@ void main() {
         'userAgent': 'MovieBoxTest/1.0',
       };
 
-      await registry.quarantine([channel], duration: Duration.zero);
+      await registry.quarantine([channel]);
       expect(registry.isQuarantined(url), isTrue);
-      expect(registry.dueForRecheck(limit: 6), hasLength(1));
-
-      final restored = LiveTvHealthRegistry();
-      await restored.load();
-      expect(restored.isQuarantined(url), isTrue);
-      final due = restored.dueForRecheck(limit: 6);
+      final due = registry.dueForRecheck(
+        now: DateTime.now().add(const Duration(minutes: 21)),
+        limit: 6,
+      );
+      expect(due, hasLength(1));
       expect(due.single['url'], url);
       expect(due.single['userAgent'], 'MovieBoxTest/1.0');
 
-      await restored.markHealthy(url);
+      // A fresh registry must not recover URLs or provider headers from disk.
+      final restored = LiveTvHealthRegistry();
+      await restored.load();
       expect(restored.isQuarantined(url), isFalse);
       expect(restored.dueForRecheck(limit: 6), isEmpty);
+      expect(preferences.getString('moviebox_live_tv_health_v1'), isNull);
+
+      await registry.markHealthy(url);
+      expect(registry.isQuarantined(url), isFalse);
+      expect(registry.dueForRecheck(limit: 6), isEmpty);
     },
   );
 
@@ -670,6 +713,7 @@ void main() {
                       '&tr=udp%3A%2F%2Ftracker.example%3A1337%2Fannounce'
                       '&tr=https%3A%2F%2Ftracker2.example%2Fannounce',
                   'fileIdx': 2,
+                  'license': 'Public Domain',
                   'sources': [
                     'tracker:udp://tracker3.example:6969/announce',
                     'tracker:udp://tracker.example:1337/announce',

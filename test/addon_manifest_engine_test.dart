@@ -211,6 +211,55 @@ void main() {
   });
 
   test(
+    'does not expose addon stream URLs without explicit CC0/Public Domain metadata',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        if (request.uri.path == '/manifest.json') {
+          await sendJson(request.response, qaManifest());
+        } else if (request.uri.path == '/stream/movie/$id.json') {
+          await sendJson(request.response, {
+            'streams': [
+              {
+                'title': 'Unverified direct link',
+                'url': 'https://mirror.example/private.m3u8',
+              },
+              {
+                'title': 'Unverified magnet',
+                'infoHash': '0123456789012345678901234567890123456789',
+              },
+              {
+                'title': 'Declared open media',
+                'url': 'https://archive.example/public-domain.mp4',
+                'license': 'CC0 1.0',
+              },
+            ],
+          });
+        } else {
+          await sendJson(request.response, {
+            'error': 'unexpected',
+          }, status: HttpStatus.notFound);
+        }
+      });
+      final engine = app.CatalogEngine();
+      final addon = app.ManagedAddon(
+        name: 'Rights test addon',
+        manifestUrl: 'http://127.0.0.1:${server.port}/manifest.json',
+        baseUrl: 'http://127.0.0.1:${server.port}',
+      );
+      try {
+        final streams = await engine.resolveStreams('movie', id, [addon]);
+        expect(streams, hasLength(1));
+        expect(streams.single.title, 'Declared open media');
+        expect(streams.single.rightsLabel, 'CC0 1.0');
+      } finally {
+        engine.close();
+        await server.close(force: true);
+      }
+    },
+  );
+
+  test(
     'fast addon emits partial results before the slow manifest completes',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -297,6 +346,7 @@ void main() {
               {
                 'title': 'Nested headers',
                 'url': 'https://media.example/nested.mp4',
+                'rights': 'Public Domain',
                 'behaviorHints': {
                   'proxyHeaders': {
                     'request': {
@@ -309,6 +359,7 @@ void main() {
               {
                 'title': 'Direct headers',
                 'url': 'https://media.example/direct.mp4',
+                'rights': 'Public Domain Mark',
                 'behaviorHints': {
                   'proxyHeaders': {
                     'Referer': 'https://direct.example/',
@@ -398,6 +449,45 @@ void main() {
         engine.close();
         await server.close(force: true);
       }
+    },
+  );
+  test(
+    'catalog search capability is read from manifest extras and preserves config tokens',
+    () {
+      final manifest = StremioAddonManifest.fromJson({
+        'id': 'org.moviebox.search',
+        'name': 'Search-capable addon',
+        'resources': ['catalog'],
+        'types': ['movie'],
+        'catalogs': [
+          {
+            'type': 'movie',
+            'id': 'indian_movies',
+            'name': 'Indian Movies',
+            'extra': [
+              {'name': 'search', 'isRequired': false},
+              {'name': 'genre', 'isRequired': false},
+            ],
+          },
+        ],
+      });
+
+      expect(
+        manifest.catalogs.single.extraSupported,
+        containsAll(['search', 'genre']),
+      );
+
+      final uri = StremioAddonManifest.catalogSearchUri(
+        'https://addon.example/config/manifest.json?token=private-config',
+        type: 'movie',
+        id: 'indian_movies',
+        query: 'Oppenheimer India',
+      );
+      expect(
+        uri.path,
+        '/config/catalog/movie/indian_movies/search=Oppenheimer%20India.json',
+      );
+      expect(uri.queryParameters['token'], 'private-config');
     },
   );
 }

@@ -587,7 +587,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                     val failure = "${error.javaClass.simpleName}: ${error.message ?: "No error message."}".take(512)
                     pending.error = failure
                     recordDiagnosticEvent("torrent_startup_failed", mapOf("error" to failure))
-                    PlaybackSafeLog.error(TAG, "Torrent startup failed for $hashHex: $failure", error)
+                    PlaybackSafeLog.error(TAG, "Torrent startup failed: $failure", error)
                 }
             } finally {
                 try {
@@ -604,7 +604,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                             TorrentCachePolicy.deleteStreamDirectory(saveDir, torrentCacheRoot)
                         }.getOrDefault(false)
                         if (!removed) {
-                            PlaybackSafeLog.warn(TAG, "Could not remove failed torrent startup cache: " + saveDir.name)
+                            PlaybackSafeLog.warn(TAG, "Could not remove failed torrent startup cache.")
                         }
                     }
                 } finally {
@@ -682,7 +682,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                         }.onFailure { error ->
                             PlaybackSafeLog.warn(
                                 TAG,
-                                "Secondary torrent source ${source.infoHash.take(12)} was not admitted: ${error.message}"
+                                "Secondary torrent source was not admitted: ${error.javaClass.simpleName}: ${error.message}"
                             )
                         }
                     }
@@ -786,9 +786,9 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
         if (!identity.accepted) {
             val removed = removeCandidateHandleAndCache(manager, pending, hash, saveDir)
             if (!removed) {
-                PlaybackSafeLog.warn(TAG, "Rejected source retained for safe deferred cleanup: $hash")
+                PlaybackSafeLog.warn(TAG, "Rejected source retained for safe deferred cleanup.")
             }
-            PlaybackSafeLog.info(TAG, "Cross-swarm source rejected: $hash (${identity.reason})")
+            PlaybackSafeLog.info(TAG, "Cross-swarm source rejected: ${identity.reason}")
             return
         }
         if (pending.cancelled || activePending !== pending) {
@@ -811,7 +811,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
         }
         PlaybackSafeLog.info(
             TAG,
-            "Cross-swarm source admitted: $hash kind=${identity.kind} " +
+            "Cross-swarm source admitted kind=${identity.kind} " +
                 "verified=${identity.verifiedStart}-${identity.verifiedEndExclusive} " +
                 "chunk=${identity.canonicalChunkBytes}"
         )
@@ -1396,7 +1396,7 @@ internal class EmbeddedTorrentEngine(private val context: Context) {
                     pending.lastHttpStatus = 502
                     pending.lastHttpError = startupError
                     recordDiagnosticEvent("http_startup_failed", mapOf("httpStatus" to 502, "error" to startupError))
-                    PlaybackSafeLog.error(TAG, "Returning HTTP 502 for ${pending.infoHash}: $startupError")
+                    PlaybackSafeLog.error(TAG, "Returning HTTP 502: $startupError")
                     writeSimpleResponse(
                         client,
                         502,
