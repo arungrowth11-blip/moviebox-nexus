@@ -1544,7 +1544,7 @@ jobs:
             --video "$seed_dir/moviebox-ci-video.mp4" \
             --seed-dir "$seed_dir" \
             --state-file "$state_file" \
-            --port 6881 \\
+            --port 6881 --peer-host 10.0.2.2 > "$RUNNER_TEMP/moviebox-local-seed.log" 2>&1 &
             --peer-host 10.0.2.2 > "$RUNNER_TEMP/moviebox-local-seed.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/moviebox-local-seed.pid"
 
