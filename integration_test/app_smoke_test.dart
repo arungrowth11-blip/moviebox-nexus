@@ -466,7 +466,7 @@ void main() {
       const infoHash = String.fromEnvironment('MOVIEBOX_TEST_INFO_HASH');
       const peerEndpoint = String.fromEnvironment(
         'MOVIEBOX_TEST_PEER',
-        defaultValue: '127.0.0.1:6881',
+        defaultValue: '10.0.2.2:6881',
       );
       const expectedFirstHex = String.fromEnvironment(
         'MOVIEBOX_TEST_FIRST_HEX',
@@ -474,7 +474,7 @@ void main() {
       const expectedSeekHex = String.fromEnvironment('MOVIEBOX_TEST_SEEK_HEX');
 
       expect(infoHash, matches(RegExp(r'^[a-f0-9]{40}$')));
-      expect(peerEndpoint, '127.0.0.1:6881');
+      expect(peerEndpoint, '10.0.2.2:6881');
       expect(expectedFirstHex, hasLength(32));
       expect(expectedSeekHex, hasLength(32));
 
@@ -483,10 +483,10 @@ void main() {
           .invokeMethod<bool>('initialize')
           .timeout(const Duration(seconds: 30));
 
-      // Prove the emulator-to-runner TCP tunnel is reachable before asking
-      // libtorrent to fetch metadata from the deterministic local seeder.
+      // Prove the emulator can reach the runner-host seeder through the same
+      // gateway address advertised to libtorrent in the magnet x.pe field.
       final peerProbe = await Socket.connect(
-        '127.0.0.1',
+        '10.0.2.2',
         6881,
         timeout: const Duration(seconds: 8),
       );

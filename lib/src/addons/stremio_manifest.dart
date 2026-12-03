@@ -39,11 +39,13 @@ class StremioCatalogDefinition {
     required this.type,
     required this.id,
     required this.name,
+    this.extraSupported = const <String>{},
   });
 
   final String type;
   final String id;
   final String name;
+  final Set<String> extraSupported;
 }
 
 class StremioAddonManifest {
@@ -156,11 +158,23 @@ class StremioAddonManifest {
         final type = (catalog['type'] ?? '').toString().trim().toLowerCase();
         final catalogId = (catalog['id'] ?? '').toString().trim();
         if (type.isEmpty || catalogId.isEmpty) continue;
+        final extraSupported = stringSet(catalog['extraSupported']);
+        final rawExtra = catalog['extra'];
+        if (rawExtra is List) {
+          for (final item in rawExtra.whereType<Map>()) {
+            final extraName = (item['name'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            if (extraName.isNotEmpty) extraSupported.add(extraName);
+          }
+        }
         catalogs.add(
           StremioCatalogDefinition(
             type: type,
             id: catalogId,
             name: (catalog['name'] ?? catalogId).toString().trim(),
+            extraSupported: Set<String>.unmodifiable(extraSupported),
           ),
         );
       }
@@ -191,6 +205,35 @@ class StremioAddonManifest {
       fallbackTypes: types,
       fallbackIdPrefixes: idPrefixes,
       checkIdPrefix: checkIdPrefix,
+    );
+  }
+
+  /// Builds a catalog search route only for catalogs declaring the search extra.
+  /// Stremio encodes extra properties in the path, e.g. /catalog/movie/id/search=q.json.
+  static Uri catalogSearchUri(
+    String manifestUrl, {
+    required String type,
+    required String id,
+    required String query,
+  }) {
+    final base = resourceUri(
+      manifestUrl,
+      resource: 'catalog',
+      type: type,
+      id: id,
+    );
+    final marker = '/${Uri.encodeComponent(id)}.json';
+    final value = base.toString();
+    final markerIndex = value.lastIndexOf(marker);
+    if (markerIndex < 0) {
+      throw StateError(
+        'Could not construct the declared catalog search route.',
+      );
+    }
+    final encodedExtra = 'search=${Uri.encodeComponent(query)}';
+    return Uri.parse(
+      '${value.substring(0, markerIndex)}/${Uri.encodeComponent(id)}/'
+      '$encodedExtra.json${value.substring(markerIndex + marker.length)}',
     );
   }
 

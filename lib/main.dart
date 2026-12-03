@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'src/platform/keystore_secret_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:moviebox_nexus/src/addons/stremio_manifest.dart';
 import 'package:path_provider/path_provider.dart';
@@ -15,6 +16,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'player_screen.dart';
+import 'src/platform/tv_tab_back_stack.dart';
+import 'src/catalog/india_catalog_policy.dart';
+import 'src/iptv/playlist_security.dart';
+import 'src/iptv/xmltv_epg.dart';
+import 'src/diagnostics/player_log_sanitizer.dart';
+
+final KeystoreSecretStorage _liveTvCredentialStorage = KeystoreSecretStorage();
 
 const _bg = Color(0xFF0A0B10);
 const _panel = Color(0xFF141724);
@@ -40,6 +48,13 @@ const List<MapEntry<String, String>> liveTvPlaylistSources = [
     'https://dearbulut.github.io/iptv/playlists/online.m3u',
   ),
   // Curated free-to-air sources only; paid/encrypted services are excluded.
+  // Broadcaster-hosted no-sign-in free streams listed by Broadcast Atlas.
+  // Treat each entry as a candidate: the directory is independent, does not
+  // claim broadcaster affiliation/licensing, and live availability can change.
+  MapEntry(
+    'Broadcaster-hosted Free (Broadcast Atlas)',
+    'https://broadcastatlas.com/official.m3u',
+  ),
   MapEntry(
     'Curated Free TV',
     'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8',
@@ -70,34 +85,54 @@ class UserPlaylistSource {
     required this.id,
     required this.name,
     this.url = '',
+    this.secureUrlKey = '',
+    this.secureContentKey = '',
     this.localPath = '',
     this.enabled = true,
   });
   final String id;
   final String name;
   final String url;
+  final String secureUrlKey;
+  final String secureContentKey;
   final String localPath;
   final bool enabled;
-  bool get isImportedFile => localPath.isNotEmpty;
-  UserPlaylistSource copyWith({bool? enabled}) => UserPlaylistSource(
+  bool get isImportedFile =>
+      secureContentKey.isNotEmpty || localPath.isNotEmpty;
+
+  UserPlaylistSource copyWith({
+    bool? enabled,
+    String? url,
+    String? secureUrlKey,
+    String? secureContentKey,
+    String? localPath,
+  }) => UserPlaylistSource(
     id: id,
     name: name,
-    url: url,
-    localPath: localPath,
+    url: url ?? this.url,
+    secureUrlKey: secureUrlKey ?? this.secureUrlKey,
+    secureContentKey: secureContentKey ?? this.secureContentKey,
+    localPath: localPath ?? this.localPath,
     enabled: enabled ?? this.enabled,
   );
+
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     'name': name,
-    'url': url,
+    'url': secureUrlKey.isEmpty ? url : '',
+    'secureUrlKey': secureUrlKey,
+    'secureContentKey': secureContentKey,
     'localPath': localPath,
     'enabled': enabled,
   };
+
   factory UserPlaylistSource.fromJson(Map<String, dynamic> json) =>
       UserPlaylistSource(
         id: (json['id'] ?? '').toString(),
         name: (json['name'] ?? 'My playlist').toString(),
         url: (json['url'] ?? '').toString(),
+        secureUrlKey: (json['secureUrlKey'] ?? '').toString(),
+        secureContentKey: (json['secureContentKey'] ?? '').toString(),
         localPath: (json['localPath'] ?? '').toString(),
         enabled: json['enabled'] != false,
       );
@@ -110,8 +145,8 @@ class LiveTvSourceProbeResult {
   const LiveTvSourceProbeResult({required this.working, required this.failed});
 }
 
-/// Persistent per-feed quarantine. Failed URLs are hidden temporarily, then
-/// actively re-probed after expiry; the registry survives app restarts.
+/// Session-local quarantine for failed feeds. Stream URLs can contain
+/// provider credentials, so health records are deliberately never persisted.
 class LiveTvHealthRegistry {
   static const String _storageKey = 'moviebox_live_tv_health_v1';
   static const int _maxEntries = 128;
@@ -119,37 +154,25 @@ class LiveTvHealthRegistry {
       <String, _LiveTvHealthEntry>{};
 
   Future<void> load() async {
+    _entries.clear();
+    // Remove the legacy cache, whose keys and channel payloads contained URLs.
     try {
       final preferences = await SharedPreferences.getInstance();
-      final raw = preferences.getString(_storageKey);
-      if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return;
-      _entries.clear();
-      for (final item in decoded.entries) {
-        final url = item.key.toString();
-        if (url.isEmpty || item.value is! Map) continue;
-        final record = Map<String, dynamic>.from(item.value as Map);
-        final untilMs = record['untilMs'];
-        final channelValue = record['channel'];
-        if (untilMs is! num || channelValue is! Map) continue;
-        final channel = <String, String>{
-          for (final field in channelValue.entries)
-            field.key.toString(): field.value.toString(),
-          'url': url,
-        };
-        _entries[url] = _LiveTvHealthEntry(
-          channel,
-          DateTime.fromMillisecondsSinceEpoch(untilMs.toInt()),
-        );
-      }
-      _trim();
+      await preferences.remove(_storageKey);
     } catch (_) {
-      _entries.clear();
+      // Health checks are optional; never block the Live TV screen.
     }
   }
 
-  bool isQuarantined(String url) => _entries.containsKey(url);
+  bool isQuarantined(String url) {
+    final entry = _entries[url];
+    if (entry == null) return false;
+    if (!entry.unhealthyUntil.isAfter(DateTime.now())) {
+      _entries.remove(url);
+      return false;
+    }
+    return true;
+  }
 
   List<Map<String, String>> dueForRecheck({DateTime? now, int limit = 6}) {
     final current = now ?? DateTime.now();
@@ -178,11 +201,11 @@ class LiveTvHealthRegistry {
       );
     }
     _trim();
-    await _persist();
+    await _purgeLegacyPersistence();
   }
 
   Future<void> markHealthy(String url) async {
-    if (_entries.remove(url) != null) await _persist();
+    if (_entries.remove(url) != null) await _purgeLegacyPersistence();
   }
 
   void _trim() {
@@ -196,20 +219,12 @@ class LiveTvHealthRegistry {
     }
   }
 
-  Future<void> _persist() async {
+  Future<void> _purgeLegacyPersistence() async {
     try {
       final preferences = await SharedPreferences.getInstance();
-      final payload = <String, dynamic>{
-        for (final entry in _entries.entries)
-          entry.key: <String, dynamic>{
-            'untilMs': entry.value.unhealthyUntil.millisecondsSinceEpoch,
-            'channel': entry.value.channel,
-          },
-      };
-      await preferences.setString(_storageKey, jsonEncode(payload));
+      await preferences.remove(_storageKey);
     } catch (_) {
-      // Health checks must never prevent Live TV playback if storage is full
-      // or temporarily unavailable.
+      // Never persist a URL just to retain a health-check optimization.
     }
   }
 }
@@ -239,25 +254,39 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
   var language = '';
   var userAgent = '';
   var referrer = '';
+  var authorization = '';
+  var cookie = '';
+  var epgUrl = '';
   var healthScore = '';
   final lines = body.replaceFirst('\uFEFF', '').split(RegExp(r'\r?\n'));
+
+  String attribute(String line, String key) {
+    final pattern = RegExp(
+      RegExp.escape(key) + r'\s*=\s*["\x27]([^"\x27]*)["\x27]',
+      caseSensitive: false,
+    );
+    return pattern.firstMatch(line)?.group(1) ?? '';
+  }
+
   for (final raw in lines) {
     final line = raw.trim();
     if (line.isEmpty) continue;
+    if (line.startsWith('#EXTM3U')) {
+      epgUrl = attribute(line, 'url-tvg');
+      if (epgUrl.isEmpty) epgUrl = attribute(line, 'x-tvg-url');
+      continue;
+    }
     if (line.startsWith('#EXTINF:')) {
       final comma = line.lastIndexOf(',');
       name = comma >= 0 && comma + 1 < line.length
           ? line.substring(comma + 1).trim()
           : '';
-      id = RegExp(r'tvg-id="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      logo = RegExp(r'tvg-logo="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      group = RegExp(r'group-title="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      country =
-          RegExp(r'tvg-country="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      language =
-          RegExp(r'tvg-language="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      healthScore =
-          RegExp(r'nexus-score="([0-9.]+)"').firstMatch(line)?.group(1) ?? '';
+      id = attribute(line, 'tvg-id');
+      logo = attribute(line, 'tvg-logo');
+      group = attribute(line, 'group-title');
+      country = attribute(line, 'tvg-country');
+      language = attribute(line, 'tvg-language');
+      healthScore = attribute(line, 'nexus-score');
       continue;
     }
     if (line.startsWith('#EXTVLCOPT:')) {
@@ -268,8 +297,16 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
         final value = option.substring(separator + 1).trim();
         if (key == 'http-user-agent' && value.isNotEmpty) userAgent = value;
         if ((key == 'http-referrer' || key == 'http-referer') &&
-            value.isNotEmpty) {
+            value.isNotEmpty)
           referrer = value;
+        if (key == 'http-cookie' && value.isNotEmpty) cookie = value;
+        if (key == 'http-header') {
+          final split = value.indexOf('=');
+          if (split > 0 &&
+              value.substring(0, split).trim().toLowerCase() ==
+                  'authorization') {
+            authorization = value.substring(split + 1).trim();
+          }
         }
       }
       continue;
@@ -277,16 +314,21 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
     if (line.startsWith('#EXTHTTP:')) {
       try {
         final decoded = jsonDecode(line.substring('#EXTHTTP:'.length).trim());
-        if (decoded is Map) {
-          for (final entry in decoded.entries) {
-            final key = entry.key.toString().toLowerCase();
-            final value = entry.value.toString().trim();
-            if (value.isEmpty) continue;
-            if (key == 'user-agent') userAgent = value;
-            if (key == 'referer' || key == 'referrer') referrer = value;
-          }
+        if (decoded is! Map) return channels;
+        for (final entry in decoded.entries) {
+          final key = entry.key.toString().trim().toLowerCase();
+          final value = entry.value.toString().trim();
+          if (value.isEmpty) continue;
+          if (key == 'user-agent') userAgent = value;
+          if (key == 'referer' || key == 'referrer') referrer = value;
+          if (key == 'authorization' || key == 'proxy-authorization')
+            authorization = value;
+          if (key == 'cookie' || key == 'set-cookie') cookie = value;
         }
-      } catch (_) {}
+      } catch (_) {
+        authorization = '';
+        cookie = '';
+      }
       continue;
     }
     if (line.startsWith('#')) continue;
@@ -294,9 +336,8 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
     if (uri == null ||
         !uri.hasScheme ||
         !{'http', 'https'}.contains(uri.scheme) ||
-        uri.host.isEmpty) {
+        uri.host.isEmpty)
       continue;
-    }
     final lowerGroup = group.toLowerCase();
     final lowerName = name.toLowerCase();
     final restricted =
@@ -306,7 +347,11 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
         lowerName.contains('18+') ||
         lowerName.contains('adult only');
     if (name.isNotEmpty && !restricted) {
-      channels.add({
+      final credentialsPresent =
+          authorization.isNotEmpty ||
+          cookie.isNotEmpty ||
+          playlistUriContainsCredentials(uri);
+      channels.add(<String, String>{
         'id': normalizeIptvChannelId(id),
         'sourceId': id,
         'name': name,
@@ -318,6 +363,16 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
         'language': language,
         'userAgent': userAgent,
         'referrer': referrer,
+        if (authorization.isNotEmpty) 'authorization': authorization,
+        if (cookie.isNotEmpty) 'cookie': cookie,
+        if (epgUrl.isNotEmpty) 'epgUrl': epgUrl,
+        // Credentials are not proof of provider authentication or entitlement.
+        'providerCredentialsPresent': credentialsPresent.toString(),
+        'providerAuthenticated': 'false',
+        'providerEntitlementVerified': 'false',
+        'accessState': credentialsPresent
+            ? 'paid_subscription_pending'
+            : 'community_unverified',
         if (healthScore.isNotEmpty) 'healthScore': healthScore,
       });
     }
@@ -329,6 +384,8 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
     language = '';
     userAgent = '';
     referrer = '';
+    authorization = '';
+    cookie = '';
     healthScore = '';
   }
   return channels;
@@ -569,6 +626,34 @@ class Meta {
   }
 }
 
+/// Only explicit CC0/Public Domain declarations are accepted from addon
+/// stream responses. A stream capability in a manifest is not rights evidence.
+String? declaredPublicDomainRights(Map<String, dynamic> item) {
+  final behaviorHints = item['behaviorHints'];
+  final candidates = <Object?>[
+    item['rights'],
+    item['license'],
+    item['licenseType'],
+    item['copyright'],
+    if (behaviorHints is Map) behaviorHints['rights'],
+    if (behaviorHints is Map) behaviorHints['license'],
+    if (behaviorHints is Map) behaviorHints['licenseType'],
+  ];
+  for (final candidate in candidates) {
+    if (candidate is! String) continue;
+    final value = candidate.trim().toLowerCase();
+    final declaresCc0 = RegExp(r'\bcc0(?:\s*1\.0)?\b').hasMatch(value);
+    if (declaresCc0 ||
+        value == 'public domain' ||
+        value == 'public-domain' ||
+        value == 'public domain mark' ||
+        value == 'pdm') {
+      return candidate.trim();
+    }
+  }
+  return null;
+}
+
 class StreamLink {
   final String? url;
   final String? infoHash;
@@ -579,6 +664,7 @@ class StreamLink {
   final int? seeders;
   final int? fileIdx;
   final List<String> trackers;
+  final String rightsLabel;
 
   StreamLink({
     this.url,
@@ -590,6 +676,7 @@ class StreamLink {
     this.seeders,
     this.fileIdx,
     this.trackers = const <String>[],
+    this.rightsLabel = '',
   });
 
   bool get isDirect => url != null && url!.startsWith('http');
@@ -609,6 +696,7 @@ class StreamLink {
     seeders: seeders ?? this.seeders,
     fileIdx: fileIdx,
     trackers: trackers ?? this.trackers,
+    rightsLabel: this.rightsLabel,
   );
 
   int get score {
@@ -799,24 +887,6 @@ const List<OttBrand> _brands = [
     fallbackGenre: 'Sci-Fi',
     hasCatalog: true,
   ),
-  OttBrand(
-    name: 'SONYLIV',
-    shortId: 'sonyliv',
-    color: Color(0xFF0057B7),
-    fallbackGenre: 'Comedy',
-  ),
-  OttBrand(
-    name: 'ZEE5',
-    shortId: 'zee',
-    color: Color(0xFF8230C6),
-    fallbackGenre: 'Mystery',
-  ),
-  OttBrand(
-    name: 'JIOHOTSTAR',
-    shortId: 'jhs',
-    color: Color(0xFFE5005C),
-    fallbackGenre: 'Action',
-  ),
 ];
 
 class ManagedAddon {
@@ -874,11 +944,25 @@ class AddonManager {
     // must never silently erase a user's configuration.
     final merged = <String, ManagedAddon>{};
     for (final addon in current) {
-      if (addon.manifestUrl.trim().isNotEmpty)
+      final manifestUri = Uri.tryParse(addon.manifestUrl);
+      final baseUri = Uri.tryParse(addon.baseUrl);
+      if (manifestUri != null &&
+          baseUri != null &&
+          manifestUri.hasAuthority &&
+          baseUri.hasAuthority &&
+          !playlistUriContainsCredentials(manifestUri) &&
+          !playlistUriContainsCredentials(baseUri)) {
         merged[addon.manifestUrl] = addon;
+      }
     }
-    final disabled = (prefs.getStringList('disabled_addons') ?? <String>[])
-        .toSet();
+    final rawDisabled = prefs.getStringList('disabled_addons') ?? <String>[];
+    final disabled = rawDisabled.where((value) {
+      final uri = Uri.tryParse(value);
+      return uri != null && !playlistUriContainsCredentials(uri);
+    }).toSet();
+    if (disabled.length != rawDisabled.length) {
+      await prefs.setStringList('disabled_addons', disabled.toList());
+    }
     for (final entry in _seedAddons.entries) {
       if (!disabled.contains(entry.value)) {
         merged.putIfAbsent(
@@ -909,6 +993,7 @@ class AddonCatalog {
   final String baseUrl;
   final String manifestUrl;
   final Set<String> types;
+  final Set<String> extraSupported;
 
   AddonCatalog({
     required this.addonName,
@@ -917,7 +1002,9 @@ class AddonCatalog {
     required this.baseUrl,
     required this.manifestUrl,
     Set<String>? types,
-  }) : types = types ?? <String>{};
+    Set<String>? extraSupported,
+  }) : types = types ?? <String>{},
+       extraSupported = extraSupported ?? <String>{};
 }
 
 class _CachedAddonManifest {
@@ -1041,36 +1128,117 @@ class CatalogEngine {
           id: id,
           baseUrl: addon.baseUrl,
           manifestUrl: addon.manifestUrl,
+          extraSupported: definition.extraSupported.toSet(),
         ),
       );
       catalog.types.add(type);
+      catalog.extraSupported.addAll(definition.extraSupported);
     }
     return grouped.values.toList();
   }
 
-  Future<List<Meta>> search(String query) async {
-    if (query.trim().isEmpty) return [];
-    final q = Uri.encodeComponent(query.trim());
-    final out = <Meta>[];
-
-    for (final type in ['movie', 'series']) {
-      try {
-        final r = await _client
-            .get(Uri.parse('$_cinemeta/catalog/$type/top/search=$q.json'))
-            .timeout(const Duration(seconds: 6));
-        if (r.statusCode == 200) {
-          final metas = (jsonDecode(r.body) as Map)['metas'];
-          if (metas is List) {
-            out.addAll(
-              metas.whereType<Map>().map(
-                (m) => Meta.fromJson(Map<String, dynamic>.from(m)),
-              ),
-            );
-          }
-        }
-      } catch (_) {}
+  /// Fetches only a catalogue/type declared by the selected addon's manifest.
+  /// Catalogue metadata does not imply that a playable stream exists.
+  Future<List<Meta>> fetchAddonCatalogItems(
+    AddonCatalog catalog,
+    String type,
+  ) async {
+    if (!catalog.types.contains(type) || !{'movie', 'series'}.contains(type)) {
+      return <Meta>[];
     }
-    return out;
+    final uri = StremioAddonManifest.resourceUri(
+      catalog.manifestUrl,
+      resource: 'catalog',
+      type: type,
+      id: catalog.id,
+    );
+    return fetchRow(uri.toString(), null, type: type);
+  }
+
+  Future<List<Meta>> search(
+    String query, {
+    List<ManagedAddon> addons = const <ManagedAddon>[],
+  }) async {
+    final normalized = query.trim();
+    if (normalized.isEmpty) return <Meta>[];
+
+    final encoded = Uri.encodeComponent(normalized);
+    final globalRequests = <Future<List<Meta>>>[];
+    for (final type in ['movie', 'series']) {
+      globalRequests.add(() async {
+        try {
+          final response = await _client
+              .get(
+                Uri.parse('$_cinemeta/catalog/$type/top/search=$encoded.json'),
+              )
+              .timeout(const Duration(seconds: 6));
+          if (response.statusCode != 200) return <Meta>[];
+          final metas = (jsonDecode(response.body) as Map)['metas'];
+          if (metas is! List) return <Meta>[];
+          return metas
+              .whereType<Map>()
+              .map((item) => Meta.fromJson(Map<String, dynamic>.from(item)))
+              .toList(growable: false);
+        } catch (_) {
+          return <Meta>[];
+        }
+      }());
+    }
+
+    // Search only provider catalogs that explicitly declare the Stremio
+    // "search" extra. Do not guess endpoints or query feeds that cannot search.
+    final catalogLists = await Future.wait(
+      addons.take(16).map(fetchAddonCatalogs),
+    );
+    final searchable = <AddonCatalog>[];
+    final seenCatalogs = <String>{};
+    for (final catalogs in catalogLists) {
+      for (final catalog in catalogs) {
+        if (!catalog.extraSupported.contains('search')) continue;
+        final key =
+            '${catalog.manifestUrl}|${catalog.id}|${catalog.catalogName}';
+        if (seenCatalogs.add(key)) searchable.add(catalog);
+      }
+    }
+
+    final addonRequests = <Future<List<Meta>>>[];
+    for (final catalog in searchable) {
+      if (addonRequests.length >= 24) break;
+      for (final type in ['movie', 'series']) {
+        if (addonRequests.length >= 24) break;
+        if (!catalog.types.contains(type)) continue;
+        addonRequests.add(() async {
+          try {
+            final uri = StremioAddonManifest.catalogSearchUri(
+              catalog.manifestUrl,
+              type: type,
+              id: catalog.id,
+              query: normalized,
+            );
+            return await fetchRow(
+              uri.toString(),
+              null,
+              type: type,
+            ).timeout(const Duration(seconds: 9));
+          } catch (_) {
+            return <Meta>[];
+          }
+        }());
+      }
+    }
+
+    final global = await Future.wait(globalRequests);
+    final provider = await Future.wait(addonRequests);
+    final merged = <Meta>[];
+    final seenMeta = <String>{};
+    for (final item in [
+      ...global.expand((items) => items),
+      ...provider.expand((items) => items),
+    ]) {
+      final key = '${item.type}|${item.id}';
+      if (item.id.isNotEmpty && seenMeta.add(key)) merged.add(item);
+    }
+    return merged;
   }
 
   Future<List<Map<String, dynamic>>> fetchEpisodes(String id) async {
@@ -1181,6 +1349,11 @@ class CatalogEngine {
                   .take(16)
                   .toList(growable: false);
               if (directUrl == null && rawHash.isEmpty) return null;
+              // A Stremio manifest's stream capability only describes a
+              // technical route. Do not expose or play it without explicit
+              // addon-declared Public Domain/CC0 evidence.
+              final rights = declaredPublicDomainRights(item);
+              if (rights == null) return null;
               final title =
                   (item['title'] ??
                           item['description'] ??
@@ -1252,6 +1425,7 @@ class CatalogEngine {
                 seeders: seeders,
                 fileIdx: fileIdx,
                 trackers: trackerUrls,
+                rightsLabel: rights,
               );
             })
             .whereType<StreamLink>()
@@ -1474,6 +1648,9 @@ class CatalogEngine {
           lower.startsWith('{"error')) {
         return false;
       }
+      // Keep encrypted/DRM-declared HLS and DASH entries visible for research,
+      // but never treat them as a clear stream or try to bypass their licence.
+      if (mediaManifestDeclaresProtection(text)) return false;
 
       final isHls =
           lower.startsWith('#extm3u') || contentType.contains('mpegurl');
@@ -1543,6 +1720,9 @@ class CatalogEngine {
       if ((item['userAgent'] ?? '').isNotEmpty)
         'User-Agent': item['userAgent']!,
       if ((item['referrer'] ?? '').isNotEmpty) 'Referer': item['referrer']!,
+      if ((item['authorization'] ?? '').isNotEmpty)
+        'Authorization': item['authorization']!,
+      if ((item['cookie'] ?? '').isNotEmpty) 'Cookie': item['cookie']!,
     };
     return _probeLiveTvUrl(uri, headers: headers);
   }
@@ -1587,59 +1767,178 @@ class CatalogEngine {
 
   /// Loads user-added remote playlists and imported files. One failed source
   /// never prevents the built-in or other user playlists from loading.
+  Future<List<Map<String, String>>> attachDeclaredEpg(
+    List<Map<String, String>> channels,
+  ) async {
+    final urls = channels
+        .map((c) => (c['epgUrl'] ?? '').trim())
+        .where((u) => u.isNotEmpty)
+        .toSet()
+        .take(2);
+    if (urls.isEmpty) return channels;
+    final guides = <String, Map<String, String>>{};
+    await Future.wait(
+      urls.map((raw) async {
+        final uri = Uri.tryParse(raw);
+        if (uri == null ||
+            uri.scheme.toLowerCase() != 'https' ||
+            !uri.hasAuthority ||
+            uri.host.isEmpty)
+          return;
+        try {
+          final response = await _client
+              .get(uri, headers: const {'Accept': 'application/xml,text/xml'})
+              .timeout(const Duration(seconds: 7));
+          if (response.statusCode != 200 ||
+              response.bodyBytes.length > 5 * 1024 * 1024)
+            return;
+          guides.addAll(parseXmlTvNowNext(response.body));
+        } catch (_) {}
+      }),
+    );
+    return channels
+        .map((channel) {
+          final id = (channel['sourceId'] ?? channel['id'] ?? '').trim();
+          final guide = guides[id];
+          if (guide == null) return channel;
+          return <String, String>{
+            ...channel,
+            if ((guide['now'] ?? '').isNotEmpty) 'nowProgramme': guide['now']!,
+            if ((guide['next'] ?? '').isNotEmpty)
+              'nextProgramme': guide['next']!,
+          };
+        })
+        .toList(growable: false);
+  }
+
   Future<List<Map<String, String>>> fetchUserLiveTvChannels(
     List<UserPlaylistSource> sources,
   ) async {
     final enabled = sources.where((source) => source.enabled).take(20).toList();
     if (enabled.isEmpty) return <Map<String, String>>[];
+
+    Future<String?> readRemotePlaylist(Uri uri) async {
+      if (!uri.hasAuthority ||
+          !{'http', 'https'}.contains(uri.scheme.toLowerCase()) ||
+          uri.host.isEmpty ||
+          !playlistUriTransportIsSecure(uri)) {
+        return null;
+      }
+      final request = http.Request('GET', uri)
+        ..followRedirects = false
+        ..headers.addAll(const {
+          'User-Agent': 'MovieBoxNexus/1.2',
+          'Accept': '*/*',
+        });
+      final streamed = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 12));
+      if (streamed.statusCode != 200) return null;
+      final response = await http.Response.fromStream(
+        streamed,
+      ).timeout(const Duration(seconds: 12));
+      if (response.bodyBytes.isEmpty ||
+          response.bodyBytes.length > 15 * 1024 * 1024) {
+        return null;
+      }
+      return response.body;
+    }
+
     final batches = await Future.wait(
       enabled.map((source) async {
         try {
           String body;
-          if (source.url.isNotEmpty) {
-            final uri = Uri.tryParse(source.url);
-            if (uri == null ||
-                !uri.hasAuthority ||
-                !{'http', 'https'}.contains(uri.scheme) ||
-                uri.host.isEmpty) {
+          var sourceCredentialsPresent = false;
+          if (source.secureUrlKey.isNotEmpty) {
+            // Credential-bearing provider URLs are read only from the native
+            // Android Keystore-backed vault, never from preferences or source JSON.
+            final rawUrl =
+                await _liveTvCredentialStorage.read(key: source.secureUrlKey) ??
+                '';
+            final uri = Uri.tryParse(rawUrl);
+            if (uri == null) return <Map<String, String>>[];
+            final loaded = await readRemotePlaylist(uri);
+            if (loaded == null) return <Map<String, String>>[];
+            body = loaded;
+            sourceCredentialsPresent = playlistUriContainsCredentials(uri);
+          } else if (source.secureContentKey.isNotEmpty) {
+            body =
+                await _liveTvCredentialStorage.read(
+                  key: source.secureContentKey,
+                ) ??
+                '';
+            if (body.isEmpty || utf8.encode(body).length > 15 * 1024 * 1024) {
               return <Map<String, String>>[];
             }
-            final response = await _client
-                .get(
-                  uri,
-                  headers: const <String, String>{
-                    'User-Agent': 'MovieBoxNexus/1.2',
-                    'Accept': '*/*',
-                  },
-                )
-                .timeout(const Duration(seconds: 12));
-            if (response.statusCode != 200 ||
-                response.bodyBytes.length > 15 * 1024 * 1024) {
-              return <Map<String, String>>[];
-            }
-            body = response.body;
+            sourceCredentialsPresent = playlistTextContainsCredentials(body);
           } else if (source.localPath.isNotEmpty) {
+            // File-picker imports keep only the user-selected app-readable path
+            // in source metadata. Bound file size before reading its contents.
             final file = File(source.localPath);
-            if (!await file.exists() ||
-                await file.length() > 15 * 1024 * 1024) {
+            if (!await file.exists()) return <Map<String, String>>[];
+            final size = await file.length();
+            if (size <= 0 || size > 15 * 1024 * 1024) {
               return <Map<String, String>>[];
             }
             body = await file.readAsString();
+            // Credential-bearing playlist files are rejected from plaintext
+            // imports; users must use a provider HTTPS URL stored in the vault
+            // or an already encrypted secureContentKey import.
+            if (playlistTextContainsCredentials(body)) {
+              return <Map<String, String>>[];
+            }
+            sourceCredentialsPresent = false;
+          } else if (source.url.isNotEmpty) {
+            final uri = Uri.tryParse(source.url.trim());
+            // A credential-bearing URL must first be moved to the encrypted
+            // vault. Never accept it from a plain source URL field.
+            if (uri == null ||
+                playlistUriContainsCredentials(uri) ||
+                !playlistUriTransportIsSecure(uri)) {
+              return <Map<String, String>>[];
+            }
+            final loaded = await readRemotePlaylist(uri);
+            if (loaded == null) return <Map<String, String>>[];
+            body = loaded;
+            sourceCredentialsPresent = false;
           } else {
+            return <Map<String, String>>[];
+          }
+
+          if (body.isEmpty || utf8.encode(body).length > 15 * 1024 * 1024) {
+            return <Map<String, String>>[];
+          }
+          if (playlistTextHasMalformedAuthDirective(body)) {
             return <Map<String, String>>[];
           }
           return parsePlaylistDocument(body, source: source.name)
               .take(10000)
-              .map(
-                (channel) => <String, String>{
+              .map((channel) {
+                final uri = Uri.tryParse(channel['url'] ?? '');
+                final credentialsPresent =
+                    sourceCredentialsPresent ||
+                    (uri != null && playlistUriContainsCredentials(uri)) ||
+                    (channel['authorization'] ?? '').isNotEmpty ||
+                    (channel['cookie'] ?? '').isNotEmpty;
+                return <String, String>{
                   ...channel,
-                  'source': 'My playlist · ${source.name}',
+                  'source': 'My playlist · ' + source.name,
                   'userPlaylistId': source.id,
-                },
-              )
+                  'providerCredentialsPresent': credentialsPresent.toString(),
+                  // Credentials in an imported playlist do not prove that the
+                  // user has authenticated or that this channel is entitled.
+                  'providerAuthenticated': 'false',
+                  'providerEntitlementVerified': 'false',
+                  'accessState': credentialsPresent
+                      ? 'paid_subscription_pending'
+                      : 'community_unverified',
+                };
+              })
               .toList(growable: false);
-        } catch (error) {
-          debugPrint('MovieBox custom playlist ${source.name} failed: $error');
+        } catch (_) {
+          safeMovieBoxDebugPrint(
+            'MovieBox custom playlist ' + source.name + ' failed.',
+          );
           return <Map<String, String>>[];
         }
       }),
@@ -1772,7 +2071,7 @@ class CatalogEngine {
           final decoded = jsonDecode(await metadataFile.readAsString());
           // Version the cache so old channel-ID-only indexes (without unique
           // name fallback) are rebuilt immediately after an app upgrade.
-          if (decoded is Map && decoded['schemaVersion'] >= 2) {
+          if (decoded is Map && decoded['schemaVersion'] >= 4) {
             final cached = Map<String, dynamic>.from(decoded);
             final cachedChannels = cached['channels'];
             final cachedCountries = cached['countries'];
@@ -1810,7 +2109,39 @@ class CatalogEngine {
       readJson('https://iptv-org.github.io/api/channels.json'),
       readJson('https://iptv-org.github.io/api/countries.json'),
       readJson('https://iptv-org.github.io/api/categories.json'),
+      readJson('https://iptv-org.github.io/api/languages.json'),
+      readJson('https://iptv-org.github.io/api/feeds.json'),
     ]);
+    final languageIndex = <String, String>{};
+    if (values[3] is List) {
+      for (final raw in values[3] as List) {
+        if (raw is! Map) continue;
+        final item = Map<String, dynamic>.from(raw);
+        final code = (item['code'] ?? '').toString().trim().toLowerCase();
+        final name = (item['name'] ?? '').toString().trim();
+        if (code.isNotEmpty && name.isNotEmpty) languageIndex[code] = name;
+      }
+    }
+    final feedLanguagesByChannel = <String, Set<String>>{};
+    if (values[4] is List) {
+      for (final raw in values[4] as List) {
+        if (raw is! Map) continue;
+        final item = Map<String, dynamic>.from(raw);
+        final channelId = normalizeIptvChannelId(
+          (item['channel'] ?? '').toString(),
+        );
+        final rawLanguages = item['languages'];
+        if (channelId.isEmpty || rawLanguages is! List) continue;
+        final languageCodes = feedLanguagesByChannel.putIfAbsent(
+          channelId,
+          () => <String>{},
+        );
+        for (final rawCode in rawLanguages) {
+          final code = rawCode.toString().trim().toLowerCase();
+          if (code.isNotEmpty) languageCodes.add(code);
+        }
+      }
+    }
     final channelIndex = <String, dynamic>{};
     final channelNameIndex = <String, dynamic>{};
     if (values[0] is List) {
@@ -1824,6 +2155,8 @@ class CatalogEngine {
           'categories': item['categories'] is List
               ? (item['categories'] as List).map((v) => v.toString()).toList()
               : <String>[],
+          'languages': (feedLanguagesByChannel[id] ?? <String>{}).toList(),
+          'website': (item['website'] ?? '').toString().trim(),
         };
         channelIndex[id] = metadata;
         final names = <String>[
@@ -1879,6 +2212,7 @@ class CatalogEngine {
     final cachedNames = cached['channelNames'];
     final cachedCountries = cached['countries'];
     final cachedCategories = cached['categories'];
+    final cachedLanguages = cached['languages'];
     if (channelIndex.isEmpty && cachedChannels is Map) {
       channelIndex.addAll(Map<String, dynamic>.from(cachedChannels));
     }
@@ -1891,12 +2225,18 @@ class CatalogEngine {
     if (categoryIndex.isEmpty && cachedCategories is Map) {
       categoryIndex.addAll(Map<String, dynamic>.from(cachedCategories));
     }
+    if (languageIndex.isEmpty && cachedLanguages is Map) {
+      for (final entry in Map<String, dynamic>.from(cachedLanguages).entries) {
+        languageIndex[entry.key] = entry.value.toString();
+      }
+    }
     final metadata = <String, dynamic>{
-      'schemaVersion': 3,
+      'schemaVersion': 4,
       'channels': channelIndex,
       'channelNames': channelNameIndex,
       'countries': countryIndex,
       'categories': categoryIndex,
+      'languages': languageIndex,
       'updatedAt': DateTime.now().toUtc().toIso8601String(),
     };
     // A network outage must not replace a valid cache with empty metadata.
@@ -1921,6 +2261,9 @@ class CatalogEngine {
         : <String, dynamic>{};
     final categoryIndex = metadata['categories'] is Map
         ? Map<String, dynamic>.from(metadata['categories'] as Map)
+        : <String, dynamic>{};
+    final languageIndex = metadata['languages'] is Map
+        ? Map<String, dynamic>.from(metadata['languages'] as Map)
         : <String, dynamic>{};
     final channelNameIndex = metadata['channelNames'] is Map
         ? Map<String, dynamic>.from(metadata['channelNames'] as Map)
@@ -1986,8 +2329,36 @@ class CatalogEngine {
             (id) => (categoryIndex[id] ?? id.replaceAll('-', ' ')).toString(),
           )
           .toList();
+      final rawLanguages = channelMeta['languages'];
+      final languageCodes = rawLanguages is List
+          ? rawLanguages
+                .map((value) => value.toString().trim().toLowerCase())
+                .where((value) => value.isNotEmpty)
+                .toSet()
+                .toList()
+          : <String>[];
+      final languageNames = languageCodes
+          .map((code) => (languageIndex[code] ?? code).toString())
+          .toList();
+      final playlistLanguage = (channel['language'] ?? '').trim();
+      final officialWebsite = Uri.tryParse(
+        (channelMeta['website'] ?? '').toString().trim(),
+      );
+      final safeOfficialUrl =
+          officialWebsite != null &&
+              officialWebsite.scheme.toLowerCase() == 'https' &&
+              officialWebsite.hasAuthority &&
+              officialWebsite.host.isNotEmpty
+          ? officialWebsite.toString()
+          : '';
       return <String, String>{
         ...channel,
+        'language': playlistLanguage.isNotEmpty
+            ? playlistLanguage
+            : languageNames.join(', '),
+        'languageCodes': languageCodes.join('|'),
+        'languageNames': languageNames.join(', '),
+        if (safeOfficialUrl.isNotEmpty) 'officialUrl': safeOfficialUrl,
         'country': countryCode,
         'countryCode': countryCode,
         'countryName':
@@ -2106,7 +2477,7 @@ class EmbeddedTorrentService {
     _initialized = false;
     unawaited(
       _channel.invokeMethod<void>('stopPlayback').catchError((Object error) {
-        debugPrint('MovieBox torrent stop failed: $error');
+        safeMovieBoxDebugPrint('MovieBox torrent stop failed: $error');
       }),
     );
   }
@@ -2118,7 +2489,9 @@ Future<void> main() async {
   // This lightweight call does not start libtorrent or delay the first frame.
   unawaited(
     EmbeddedTorrentService.instance.cleanupCache().catchError((Object error) {
-      debugPrint('MovieBox startup torrent cache cleanup skipped: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox startup torrent cache cleanup skipped: $error',
+      );
     }),
   );
   unawaited(
@@ -2126,7 +2499,7 @@ Future<void> main() async {
         .pruneDiagnosticReports()
         .then<void>((_) {})
         .catchError((Object error) {
-          debugPrint(
+          safeMovieBoxDebugPrint(
             'MovieBox startup diagnostic retention cleanup skipped: $error',
           );
         }),
@@ -2186,6 +2559,7 @@ class _RootShellState extends State<RootShell> {
 
   int tab = 0;
   final Set<int> _visitedTabs = <int>{0};
+  final TvTabBackStack _tabBackStack = TvTabBackStack();
   HttpServer? _server;
   String remoteUrl = '';
   String _remoteToken = '';
@@ -2205,6 +2579,103 @@ class _RootShellState extends State<RootShell> {
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
+    final savedPlaylists = p.getStringList('live_tv_playlists') ?? <String>[];
+    final loadedPlaylists = <UserPlaylistSource>[];
+    for (final item in savedPlaylists) {
+      try {
+        final decoded = jsonDecode(item);
+        if (decoded is! Map) continue;
+        var source = UserPlaylistSource.fromJson(
+          Map<String, dynamic>.from(decoded),
+        );
+        if (source.id.isEmpty) continue;
+        if (source.secureUrlKey.isNotEmpty) {
+          await _liveTvCredentialStorage.migrateLegacyKey(source.secureUrlKey);
+        }
+        if (source.url.isNotEmpty) {
+          final key = source.secureUrlKey.isNotEmpty
+              ? source.secureUrlKey
+              : 'moviebox_live_tv_playlist_' + source.id;
+          await _liveTvCredentialStorage.write(key: key, value: source.url);
+          if (await _liveTvCredentialStorage.read(key: key) != source.url) {
+            await _liveTvCredentialStorage.delete(key: key);
+            continue;
+          }
+          source = source.copyWith(url: '', secureUrlKey: key);
+        }
+        if (source.url.isNotEmpty) continue;
+        if (source.secureUrlKey.isNotEmpty) {
+          final stored = await _liveTvCredentialStorage.read(
+            key: source.secureUrlKey,
+          );
+          final uri = Uri.tryParse(stored ?? '');
+          if (uri == null ||
+              !uri.hasAuthority ||
+              !{'http', 'https'}.contains(uri.scheme) ||
+              uri.host.isEmpty ||
+              !playlistUriTransportIsSecure(uri))
+            continue;
+        }
+        if (source.localPath.isNotEmpty) {
+          final oldFile = File(source.localPath).absolute;
+          final support = await getApplicationSupportDirectory();
+          final root = Directory(
+            support.path + Platform.pathSeparator + 'user_playlists',
+          ).absolute;
+          if (!oldFile.path.startsWith(root.path + Platform.pathSeparator) ||
+              !await oldFile.exists() ||
+              await oldFile.length() > 15 * 1024 * 1024)
+            continue;
+          final contents = await oldFile.readAsString();
+          if (contents.isEmpty ||
+              parsePlaylistDocument(contents).isEmpty ||
+              playlistTextHasMalformedAuthDirective(contents))
+            continue;
+          final key = source.secureContentKey.isNotEmpty
+              ? source.secureContentKey
+              : 'moviebox_live_tv_playlist_content_' + source.id;
+          await _liveTvCredentialStorage.write(key: key, value: contents);
+          if (await _liveTvCredentialStorage.read(key: key) != contents) {
+            await _liveTvCredentialStorage.delete(key: key);
+            continue;
+          }
+          await oldFile.delete();
+          source = source.copyWith(localPath: '', secureContentKey: key);
+        }
+        if (source.secureContentKey.isNotEmpty) {
+          final contents = await _liveTvCredentialStorage.read(
+            key: source.secureContentKey,
+          );
+          if (contents == null ||
+              contents.isEmpty ||
+              contents.length > 15 * 1024 * 1024 ||
+              parsePlaylistDocument(contents).isEmpty)
+            continue;
+        }
+        if (source.secureUrlKey.isNotEmpty ||
+            source.secureContentKey.isNotEmpty) {
+          loadedPlaylists.add(source);
+        }
+      } catch (_) {
+        // Fail closed: do not load a provider source when vault migration fails.
+      }
+    }
+
+    // Replace legacy records with URL-free metadata. If that write fails,
+    // remove the preference rather than leave a plaintext provider URL behind.
+    try {
+      await p.setStringList(
+        'live_tv_playlists',
+        loadedPlaylists.map((source) => jsonEncode(source.toJson())).toList(),
+      );
+    } catch (_) {
+      try {
+        await p.remove('live_tv_playlists');
+      } catch (_) {
+        // The in-memory list still fails closed if preferences are unavailable.
+      }
+      loadedPlaylists.clear();
+    }
     if (!mounted) return;
     setState(() {
       watchlist.addAll(p.getStringList('watchlist') ?? []);
@@ -2229,31 +2700,26 @@ class _RootShellState extends State<RootShell> {
         // Ignore malformed local resume cache; the app remains usable.
       }
 
-      final savedPlaylists = p.getStringList('live_tv_playlists') ?? <String>[];
-      for (final item in savedPlaylists) {
-        try {
-          final decoded = jsonDecode(item);
-          if (decoded is Map) {
-            final source = UserPlaylistSource.fromJson(
-              Map<String, dynamic>.from(decoded),
-            );
-            if (source.id.isNotEmpty &&
-                (source.url.isNotEmpty || source.localPath.isNotEmpty)) {
-              liveTvPlaylists.add(source);
-            }
-          }
-        } catch (_) {
-          // Ignore one damaged playlist record; preserve the rest.
-        }
-      }
+      liveTvPlaylists.addAll(loadedPlaylists);
       final cached = p.getStringList('managed_addons') ?? [];
       for (final item in cached) {
         try {
           final decoded = jsonDecode(item);
-          if (decoded is Map)
-            managedAddons.add(
-              ManagedAddon.fromJson(Map<String, dynamic>.from(decoded)),
+          if (decoded is Map) {
+            final addon = ManagedAddon.fromJson(
+              Map<String, dynamic>.from(decoded),
             );
+            final manifestUri = Uri.tryParse(addon.manifestUrl);
+            final baseUri = Uri.tryParse(addon.baseUrl);
+            if (manifestUri != null &&
+                baseUri != null &&
+                manifestUri.hasAuthority &&
+                baseUri.hasAuthority &&
+                !playlistUriContainsCredentials(manifestUri) &&
+                !playlistUriContainsCredentials(baseUri)) {
+              managedAddons.add(addon);
+            }
+          }
         } catch (_) {
           // Skip only the damaged entry, not the entire addon list.
         }
@@ -2291,6 +2757,11 @@ class _RootShellState extends State<RootShell> {
         uri.host.isEmpty) {
       throw const FormatException(
         'Valid HTTP/HTTPS manifest URL enter karein.',
+      );
+    }
+    if (playlistUriContainsCredentials(uri)) {
+      throw const FormatException(
+        'Token/credential-bearing addon manifest URLs are not supported in preferences. Use a non-secret public manifest URL.',
       );
     }
     final response = await http.get(uri).timeout(const Duration(seconds: 12));
@@ -2343,22 +2814,48 @@ class _RootShellState extends State<RootShell> {
         'Valid HTTP/HTTPS M3U playlist URL enter karein.',
       );
     }
-    if (liveTvPlaylists.any(
-      (source) => source.url.isNotEmpty && source.url == uri.toString(),
-    )) {
-      throw const FormatException('Ye playlist pehle se add hai.');
+    final containsCredentials = playlistUriContainsCredentials(uri);
+    if (!playlistUriTransportIsSecure(uri)) {
+      throw const FormatException(
+        'Credentials wale paid-provider playlist ke liye HTTPS zaroori hai.',
+      );
     }
-    final response = await http
-        .get(
-          uri,
-          headers: const <String, String>{
-            'User-Agent': 'MovieBoxNexus/1.2',
-            'Accept': '*/*',
-          },
-        )
-        .timeout(const Duration(seconds: 15));
+    for (final source in liveTvPlaylists) {
+      final existingUrl = source.secureUrlKey.isNotEmpty
+          ? await _liveTvCredentialStorage.read(key: source.secureUrlKey)
+          : source.url;
+      if (existingUrl == uri.toString()) {
+        throw const FormatException('Ye playlist pehle se add hai.');
+      }
+    }
+    late final http.Response response;
+    final client = http.Client();
+    try {
+      final request = http.Request('GET', uri)
+        ..followRedirects = false
+        ..headers.addAll(const <String, String>{
+          'User-Agent': 'MovieBoxNexus/1.2',
+          'Accept': '*/*',
+        });
+      final streamed = await client
+          .send(request)
+          .timeout(const Duration(seconds: 15));
+      response = await http.Response.fromStream(
+        streamed,
+      ).timeout(const Duration(seconds: 15));
+    } catch (_) {
+      throw const FormatException(
+        'Provider playlist connection failed. Check the provider URL and account.',
+      );
+    } finally {
+      client.close();
+    }
     if (response.statusCode != 200) {
-      throw Exception('Playlist HTTP ${response.statusCode}');
+      throw FormatException(
+        containsCredentials
+            ? 'Provider rejected the playlist or account (HTTP ${response.statusCode}).'
+            : 'Playlist HTTP ${response.statusCode}',
+      );
     }
     if (response.bodyBytes.length > 15 * 1024 * 1024) {
       throw const FormatException('Playlist 15 MB se badi hai.');
@@ -2368,14 +2865,45 @@ class _RootShellState extends State<RootShell> {
         'Readable M3U/M3U8 playlist ya URL-per-line text nahi mila.',
       );
     }
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    final secureKey = 'moviebox_live_tv_playlist_$id';
+    try {
+      await _liveTvCredentialStorage.write(
+        key: secureKey,
+        value: uri.toString(),
+      );
+      final storedUrl = await _liveTvCredentialStorage.read(key: secureKey);
+      if (storedUrl != uri.toString()) {
+        await _liveTvCredentialStorage.delete(key: secureKey);
+        throw const FormatException(
+          'Secure local storage could not verify the provider playlist. Nothing was saved.',
+        );
+      }
+    } catch (_) {
+      await _liveTvCredentialStorage.delete(key: secureKey);
+      throw const FormatException(
+        'Secure local storage is unavailable. The provider playlist was not saved.',
+      );
+    }
     final source = UserPlaylistSource(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      id: id,
       name: name.trim().isEmpty ? uri.host : name.trim(),
-      url: uri.toString(),
+      secureUrlKey: secureKey,
     );
-    if (!mounted) return;
+    if (!mounted) {
+      await _liveTvCredentialStorage.delete(key: secureKey);
+      return;
+    }
     setState(() => liveTvPlaylists.add(source));
-    await _save();
+    try {
+      await _save();
+    } catch (_) {
+      if (mounted) {
+        setState(() => liveTvPlaylists.removeWhere((item) => item.id == id));
+      }
+      await _liveTvCredentialStorage.delete(key: secureKey);
+      rethrow;
+    }
   }
 
   Future<void> _importLiveTvPlaylistFile(
@@ -2393,40 +2921,42 @@ class _RootShellState extends State<RootShell> {
         'Playlist empty hai ya 15 MB limit se badi hai.',
       );
     }
-    if (parsePlaylistDocument(contents).isEmpty) {
+    if (playlistTextHasMalformedAuthDirective(contents) ||
+        parsePlaylistDocument(contents).isEmpty) {
       throw const FormatException(
-        'File mein valid M3U entries ya HTTP(S) stream URLs nahi mile.',
+        'Playlist format ya authentication directives valid nahi hain.',
       );
     }
     final id = DateTime.now().microsecondsSinceEpoch.toString();
-    final support = await getApplicationSupportDirectory();
-    final directory = Directory(
-      support.path + Platform.pathSeparator + 'user_playlists',
-    );
-    await directory.create(recursive: true);
-    final extension = lowerName.endsWith('.m3u8')
-        ? '.m3u8'
-        : lowerName.endsWith('.txt')
-        ? '.txt'
-        : '.m3u';
-    final file = File(
-      directory.path + Platform.pathSeparator + 'playlist_$id$extension',
-    );
-    await file.writeAsString(contents, flush: true);
+    final vaultKey = 'moviebox_live_tv_playlist_content_' + id;
+    try {
+      await _liveTvCredentialStorage.write(key: vaultKey, value: contents);
+      if (await _liveTvCredentialStorage.read(key: vaultKey) != contents) {
+        await _liveTvCredentialStorage.delete(key: vaultKey);
+        throw const FormatException('Encrypted playlist verification failed.');
+      }
+    } catch (_) {
+      await _liveTvCredentialStorage.delete(key: vaultKey);
+      throw const FormatException(
+        'Keystore secure storage unavailable. Playlist was not saved.',
+      );
+    }
     final source = UserPlaylistSource(
       id: id,
       name: fileName.trim().isEmpty ? 'Imported playlist' : fileName.trim(),
-      localPath: file.path,
+      secureContentKey: vaultKey,
     );
     if (!mounted) {
-      await file.delete();
+      await _liveTvCredentialStorage.delete(key: vaultKey);
       return;
     }
     setState(() => liveTvPlaylists.add(source));
     try {
       await _save();
     } catch (_) {
-      await file.delete();
+      if (mounted)
+        setState(() => liveTvPlaylists.removeWhere((item) => item.id == id));
+      await _liveTvCredentialStorage.delete(key: vaultKey);
       rethrow;
     }
   }
@@ -2448,12 +2978,20 @@ class _RootShellState extends State<RootShell> {
   Future<void> _removeLiveTvPlaylist(UserPlaylistSource source) async {
     setState(() => liveTvPlaylists.removeWhere((item) => item.id == source.id));
     await _save();
+    if (source.secureUrlKey.isNotEmpty) {
+      await _liveTvCredentialStorage.delete(key: source.secureUrlKey);
+    }
+    if (source.secureContentKey.isNotEmpty) {
+      await _liveTvCredentialStorage.delete(key: source.secureContentKey);
+    }
     if (source.localPath.isNotEmpty) {
       try {
         final file = File(source.localPath);
         if (await file.exists()) await file.delete();
       } catch (error) {
-        debugPrint('Could not remove imported playlist file: $error');
+        safeMovieBoxDebugPrint(
+          'Could not remove imported playlist file: $error',
+        );
       }
     }
   }
@@ -2593,11 +3131,13 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
         }
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox display did not confirm landscape; opening player in the stable current orientation.',
       );
     } catch (error) {
-      debugPrint('MovieBox player display preparation warning: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox player display preparation warning: $error',
+      );
     }
   }
 
@@ -2670,7 +3210,9 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
         SystemUiMode.edgeToEdge,
       ).timeout(const Duration(seconds: 5));
     } catch (error) {
-      debugPrint('MovieBox catalog display restore warning: $error');
+      safeMovieBoxDebugPrint(
+        'MovieBox catalog display restore warning: $error',
+      );
     }
   }
 
@@ -2701,7 +3243,6 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
           await _save();
         },
         onPlay: (title, url, key, {onNext, headers}) {
-          Navigator.pop(context);
           _pushPlayer(
             title,
             url,
@@ -2721,6 +3262,60 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
     engine.close();
     addonManager.close();
     super.dispose();
+  }
+
+  void _selectTab(int nextTab) {
+    if (nextTab == tab || nextTab < 0 || nextTab >= 7) return;
+    _tabBackStack.recordTransition(tab, nextTab);
+    setState(() {
+      tab = nextTab;
+      _visitedTabs.add(nextTab);
+    });
+  }
+
+  void _handleRootBack() {
+    final previousTab = _tabBackStack.popPrevious(tab);
+    if (previousTab != null) {
+      setState(() {
+        tab = previousTab;
+        _visitedTabs.add(previousTab);
+      });
+      return;
+    }
+    if (tab != 0) {
+      setState(() {
+        tab = 0;
+        _visitedTabs.add(0);
+      });
+      return;
+    }
+    unawaited(_confirmTvExit());
+  }
+
+  Future<void> _confirmTvExit() async {
+    final shouldExit = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: _panel,
+        title: const Text('Exit MovieBox?'),
+        content: const Text(
+          'Your watch position is saved automatically. Exit MovieBox now?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Stay'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Exit'),
+          ),
+        ],
+      ),
+    );
+    if (shouldExit == true && mounted) {
+      await SystemNavigator.pop();
+    }
   }
 
   @override
@@ -2743,131 +3338,142 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
       Icons.apps_rounded,
       Icons.extension_rounded,
     ];
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: const BoxDecoration(
-                color: _bg,
-                border: Border(bottom: BorderSide(color: Colors.white10)),
-              ),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    const Text(
-                      'MOVIEBOX ',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900,
-                        color: _red,
-                        letterSpacing: 1.5,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    _FButton(
-                      label: 'Search',
-                      icon: Icons.search,
-                      onTap: () => showDialog(
-                        context: context,
-                        builder: (_) => SearchModal(
-                          engine: engine,
-                          onShowDetails: _openDetails,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _handleRootBack();
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: const BoxDecoration(
+                  color: _bg,
+                  border: Border(bottom: BorderSide(color: Colors.white10)),
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      const Text(
+                        'MOVIEBOX ',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: _red,
+                          letterSpacing: 1.5,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    _FButton(label: 'Sync', icon: Icons.refresh, onTap: _sync),
-                    const SizedBox(width: 8),
-                    _FButton(
-                      label: 'QR',
-                      icon: Icons.qr_code_2,
-                      onTap: () => showDialog(
-                        context: context,
-                        builder: (_) => AlertDialog(
-                          backgroundColor: _panel,
-                          title: const Text('Scan Remote'),
-                          content: remoteUrl.isNotEmpty
-                              ? QrImageView(
-                                  data: remoteUrl,
-                                  size: 200,
-                                  backgroundColor: Colors.white,
-                                )
-                              : const Text('Starting...'),
+                      const SizedBox(width: 12),
+                      _FButton(
+                        label: 'Search',
+                        icon: Icons.search,
+                        onTap: () => showDialog(
+                          context: context,
+                          builder: (_) => SearchModal(
+                            engine: engine,
+                            addons: managedAddons,
+                            onShowDetails: _openDetails,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      _FButton(
+                        label: 'Sync',
+                        icon: Icons.refresh,
+                        onTap: _sync,
+                      ),
+                      const SizedBox(width: 8),
+                      _FButton(
+                        label: 'QR',
+                        icon: Icons.qr_code_2,
+                        onTap: () => showDialog(
+                          context: context,
+                          builder: (_) => AlertDialog(
+                            backgroundColor: _panel,
+                            title: const Text('Scan Remote'),
+                            content: remoteUrl.isNotEmpty
+                                ? QrImageView(
+                                    data: remoteUrl,
+                                    size: 200,
+                                    backgroundColor: Colors.white,
+                                  )
+                                : const Text('Starting...'),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  if (constraints.maxWidth >= 360) {
-                    return Row(
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    if (constraints.maxWidth >= 360) {
+                      return Row(
+                        children: [
+                          NavigationRail(
+                            minWidth: 76,
+                            backgroundColor: _panel,
+                            selectedIndex: tab,
+                            labelType: NavigationRailLabelType.all,
+                            onDestinationSelected: _selectTab,
+                            destinations: [
+                              for (var i = 0; i < tabs.length; i++)
+                                NavigationRailDestination(
+                                  icon: Icon(tabIcons[i], size: 20),
+                                  selectedIcon: Icon(
+                                    tabIcons[i],
+                                    size: 22,
+                                    color: _cyan,
+                                  ),
+                                  label: Text(
+                                    tabs[i],
+                                    style: const TextStyle(fontSize: 10),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const VerticalDivider(
+                            width: 1,
+                            color: Colors.white12,
+                          ),
+                          Expanded(child: _buildBody()),
+                        ],
+                      );
+                    }
+                    return Column(
                       children: [
-                        NavigationRail(
-                          minWidth: 76,
-                          backgroundColor: _panel,
-                          selectedIndex: tab,
-                          labelType: NavigationRailLabelType.all,
-                          onDestinationSelected: (index) => setState(() {
-                            tab = index;
-                            _visitedTabs.add(index);
-                          }),
-                          destinations: [
-                            for (var i = 0; i < tabs.length; i++)
-                              NavigationRailDestination(
-                                icon: Icon(tabIcons[i], size: 20),
-                                selectedIcon: Icon(
-                                  tabIcons[i],
-                                  size: 22,
-                                  color: _cyan,
+                        SizedBox(
+                          height: 52,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              for (var i = 0; i < tabs.length; i++)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: _FButton(
+                                    label: tabs[i],
+                                    active: tab == i,
+                                    onTap: () => _selectTab(i),
+                                  ),
                                 ),
-                                label: Text(
-                                  tabs[i],
-                                  style: const TextStyle(fontSize: 10),
-                                ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
-                        const VerticalDivider(width: 1, color: Colors.white12),
                         Expanded(child: _buildBody()),
                       ],
                     );
-                  }
-                  return Column(
-                    children: [
-                      SizedBox(
-                        height: 52,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          children: [
-                            for (var i = 0; i < tabs.length; i++)
-                              Padding(
-                                padding: const EdgeInsets.only(left: 8),
-                                child: _FButton(
-                                  label: tabs[i],
-                                  active: tab == i,
-                                  onTap: () => setState(() {
-                                    tab = i;
-                                    _visitedTabs.add(i);
-                                  }),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      Expanded(child: _buildBody()),
-                    ],
-                  );
-                },
+                  },
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -2992,6 +3598,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? heroDebounce;
   int? activeBrandIndex;
   bool indiaLoading = true;
+  bool indiaCatalogLoading = true;
+  final Map<String, List<Meta>> indianCatalogRows = <String, List<Meta>>{};
+  final List<String> indianCatalogRowTitles = <String>[];
 
   int get year => DateTime.now().year;
 
@@ -3083,30 +3692,88 @@ class _HomeScreenState extends State<HomeScreen> {
     if (activeBrandIndex == null) {
       specs.addAll([
         CatalogRowSpec(
-          title: '$y New Releases',
-          primaryUrl: '$_cinemeta/catalog/movie/top.json',
-          fallbackUrl: '$_cinemeta/catalog/movie/imdbRating.json',
+          title: 'Global • New Releases',
+          primaryUrl: '$_cinemeta/catalog/movie/top/year=$y.json',
+          fallbackUrl: '$_cinemeta/catalog/movie/top.json',
         ),
         CatalogRowSpec(
-          title: '${y - 1} Blockbusters',
+          title: 'Global • ${y - 1} Blockbusters',
           primaryUrl: '$_cinemeta/catalog/movie/imdbRating.json',
           fallbackUrl: '$_cinemeta/catalog/movie/top.json',
         ),
         CatalogRowSpec(
-          title: 'Horror & Supernatural',
+          title: 'Global • Horror & Supernatural',
           primaryUrl: '$_cinemeta/catalog/movie/top/genre=Horror.json',
         ),
         CatalogRowSpec(
-          title: 'Sci-Fi & Cyberpunk',
+          title: 'Global • Sci-Fi & Cyberpunk',
           primaryUrl: '$_cinemeta/catalog/movie/top/genre=Sci-Fi.json',
         ),
         CatalogRowSpec(
-          title: 'Crime & Thrillers',
+          title: 'Global • Crime & Thrillers',
           primaryUrl: '$_cinemeta/catalog/movie/top/genre=Thriller.json',
         ),
         CatalogRowSpec(
-          title: 'High-Octane Action',
+          title: 'Global • High-Octane Action',
           primaryUrl: '$_cinemeta/catalog/movie/top/genre=Action.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Romance',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Romance.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Comedy',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Comedy.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Drama',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Drama.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Documentary',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Documentary.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Family',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Family.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Animation',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Animation.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global • Fantasy',
+          primaryUrl: '$_cinemeta/catalog/movie/top/genre=Fantasy.json',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Drama',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Drama.json',
+          type: 'series',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Crime',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Crime.json',
+          type: 'series',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Comedy',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Comedy.json',
+          type: 'series',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Sci-Fi',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Sci-Fi.json',
+          type: 'series',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Mystery',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Mystery.json',
+          type: 'series',
+        ),
+        CatalogRowSpec(
+          title: 'Global Series • Animation',
+          primaryUrl: '$_cinemeta/catalog/series/top/genre=Animation.json',
+          type: 'series',
         ),
       ]);
     }
@@ -3121,7 +3788,8 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     if (!widget.onlyTheaters && !widget.onlyAnime) {
-      _loadIndia();
+      unawaited(_loadGlobalPopularity());
+      unawaited(_loadIndianCatalogRows());
     }
 
     for (final spec in _buildSpecs()) {
@@ -3129,28 +3797,87 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _loadIndia() async {
-    setState(() => indiaLoading = true);
-
-    final items = await widget.engine.fetchRow(
-      '$_cinemeta/catalog/movie/top.json',
-      '$_cinemeta/catalog/movie/imdbRating.json',
-    );
-
+  Future<void> _loadGlobalPopularity() async {
+    if (mounted) setState(() => indiaLoading = true);
+    final results = await Future.wait([
+      widget.engine.fetchRow(
+        '$_cinemeta/catalog/movie/top.json',
+        '$_cinemeta/catalog/movie/imdbRating.json',
+      ),
+      widget.engine.fetchRow(
+        '$_cinemeta/catalog/series/top.json',
+        '$_cinemeta/catalog/series/imdbRating.json',
+        type: 'series',
+      ),
+    ]);
     if (!mounted) return;
     setState(() {
-      rows['Popular Movies'] = items;
+      rows['Global Popular Movies'] = results[0];
+      rows['Global Popular Series'] = results[1];
       indiaLoading = false;
-      if (hero == null && items.isNotEmpty) {
-        hero = items.first;
+      if (hero == null && results[0].isNotEmpty) hero = results[0].first;
+    });
+  }
+
+  Future<void> _loadIndianCatalogRows() async {
+    if (mounted) {
+      setState(() {
+        indiaCatalogLoading = true;
+        indianCatalogRows.clear();
+        indianCatalogRowTitles.clear();
+      });
+    }
+    final catalogLists = await Future.wait(
+      widget.addons.map(widget.engine.fetchAddonCatalogs),
+    );
+    final unique = <String, AddonCatalog>{};
+    for (final catalogs in catalogLists) {
+      for (final catalog in catalogs) {
+        if (!isIndianCatalogSource(
+          addonName: catalog.addonName,
+          catalogName: catalog.catalogName,
+          manifestUrl: catalog.manifestUrl,
+        ))
+          continue;
+        final key =
+            '${catalog.manifestUrl}|${catalog.id}|${catalog.catalogName}';
+        final current = unique.putIfAbsent(key, () => catalog);
+        current.types.addAll(catalog.types);
+        current.extraSupported.addAll(catalog.extraSupported);
+      }
+    }
+    final requests = <Future<MapEntry<String, List<Meta>>>>[];
+    for (final catalog in unique.values) {
+      for (final type in ['movie', 'series']) {
+        if (!catalog.types.contains(type)) continue;
+        final title =
+            'INDIA • ${catalog.catalogName} • ${type == 'movie' ? 'Movies' : 'Series'}';
+        requests.add(
+          widget.engine
+              .fetchAddonCatalogItems(catalog, type)
+              .then((items) => MapEntry(title, items)),
+        );
+      }
+    }
+    final results = await Future.wait(requests);
+    if (!mounted) return;
+    setState(() {
+      for (final result in results) {
+        if (result.value.isEmpty) continue;
+        indianCatalogRows[result.key] = result.value;
+        indianCatalogRowTitles.add(result.key);
+      }
+      indianCatalogRowTitles.sort();
+      indiaCatalogLoading = false;
+      if (hero == null) {
+        for (final items in indianCatalogRows.values) {
+          if (items.isNotEmpty) {
+            hero = items.first;
+            break;
+          }
+        }
       }
     });
-    final series = await widget.engine.fetchRow(
-      '$_cinemeta/catalog/series/top.json',
-      '$_cinemeta/catalog/series/imdbRating.json',
-      type: 'series',
-    );
-    if (mounted) setState(() => rows['Popular Series'] = series);
   }
 
   Future<void> _loadRow(CatalogRowSpec spec) async {
@@ -3206,8 +3933,8 @@ class _HomeScreenState extends State<HomeScreen> {
               activeBrandIndex == null)
             SliverToBoxAdapter(
               child: _buildPosterRow(
-                title: 'Popular Movies',
-                items: rows['Popular Movies'] ?? [],
+                title: 'GLOBAL • POPULAR MOVIES',
+                items: rows['Global Popular Movies'] ?? [],
                 accent: const Color(0xFFFF9933),
                 showRanks: true,
                 loading: indiaLoading,
@@ -3219,24 +3946,51 @@ class _HomeScreenState extends State<HomeScreen> {
               activeBrandIndex == null)
             SliverToBoxAdapter(
               child: _buildPosterRow(
-                title: 'Popular Series',
-                items: rows['Popular Series'] ?? [],
+                title: 'GLOBAL • POPULAR SERIES',
+                items: rows['Global Popular Series'] ?? [],
                 accent: _cyan,
                 showRanks: false,
                 loading: indiaLoading,
               ),
             ),
-          if (activeBrandIndex != null &&
-              !_brands[activeBrandIndex!].hasCatalog)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Text(
-                  '${_brands[activeBrandIndex!].name} catalog is not declared by the connected Streaming Catalogs addon. Add a provider-specific catalog addon; generic fallback content is intentionally not shown.',
-                  style: const TextStyle(color: _muted, fontSize: 14),
+          if (!widget.onlyTheaters &&
+              !widget.onlyAnime &&
+              activeBrandIndex == null)
+            SliverToBoxAdapter(child: _buildIndianCatalogHeader()),
+
+          if (!widget.onlyTheaters &&
+              !widget.onlyAnime &&
+              activeBrandIndex == null)
+            ...indianCatalogRowTitles.map(
+              (title) => SliverToBoxAdapter(
+                child: _buildPosterRow(
+                  title: title,
+                  items: indianCatalogRows[title] ?? const <Meta>[],
+                  accent: const Color(0xFFFF9933),
+                  showRanks: false,
                 ),
               ),
             ),
+
+          if (!widget.onlyTheaters &&
+              !widget.onlyAnime &&
+              activeBrandIndex == null &&
+              indiaCatalogLoading)
+            SliverToBoxAdapter(
+              child: _buildPosterRow(
+                title: 'INDIA • DISCOVERING DECLARED CATALOGS',
+                items: const <Meta>[],
+                accent: const Color(0xFFFF9933),
+                loading: true,
+              ),
+            ),
+
+          if (!widget.onlyTheaters &&
+              !widget.onlyAnime &&
+              activeBrandIndex == null &&
+              !indiaCatalogLoading &&
+              indianCatalogRowTitles.isEmpty)
+            SliverToBoxAdapter(child: _buildIndiaCatalogEmptyState()),
 
           ..._buildSpecs().map(
             (spec) => SliverToBoxAdapter(
@@ -3252,6 +4006,66 @@ class _HomeScreenState extends State<HomeScreen> {
 
           const SliverToBoxAdapter(child: SizedBox(height: 40)),
         ],
+      ),
+    );
+  }
+
+  Widget _buildIndianCatalogHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 22, 16, 4),
+      child: Row(
+        children: [
+          const Icon(Icons.public, color: Color(0xFFFF9933)),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'INDIA • CINEMA & REGIONAL STREAMING',
+              style: TextStyle(
+                color: Color(0xFFFF9933),
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.1,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Refresh Indian catalogs',
+            onPressed: _loadIndianCatalogRows,
+            icon: const Icon(Icons.refresh, color: Color(0xFFFF9933)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildIndiaCatalogEmptyState() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: _Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Indian catalogue feeds are temporarily unavailable.',
+                style: TextStyle(color: _textPri, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'MovieBox shows only titles returned by configured Indian catalog manifests. Add an Indian/regional Stremio catalogue in Addons or retry; no sample titles are inserted.',
+                style: TextStyle(color: _muted, height: 1.4, fontSize: 12),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => unawaited(_loadIndianCatalogRows()),
+                  icon: const Icon(Icons.refresh, color: _cyan),
+                  label: const Text('Retry'),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -3692,7 +4506,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     } catch (error, stackTrace) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox Smart Play failed for ${m.id}: $error\\n$stackTrace',
       );
       if (!mounted) return;
@@ -3758,6 +4572,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   final LiveTvHealthRegistry _health = LiveTvHealthRegistry();
   late final Future<void> _healthReady;
   String? _checkingChannelUrl;
+  final Map<String, String> _channelStatusByUrl = <String, String>{};
+  static const String _liveTvResearchNoticeKey =
+      'moviebox_live_tv_research_notice_ack_v1';
   Timer? _autoRefreshTimer;
   Timer? _healthRevalidationTimer;
   bool _revalidatingHealth = false;
@@ -3780,6 +4597,97 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     _healthRevalidationTimer = Timer.periodic(const Duration(minutes: 5), (_) {
       unawaited(_revalidateExpiredFeeds());
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_showLiveTvResearchNoticeOnce());
+    });
+  }
+
+  Future<void> _showLiveTvResearchNoticeOnce() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (preferences.getBool(_liveTvResearchNoticeKey) == true || !mounted) {
+        return;
+      }
+      final acknowledged = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: _panel,
+          title: const Text('Public stream source notice'),
+          content: const SingleChildScrollView(
+            child: Text(
+              'Live TV entries may come from independent public directories or user-added playlists. A public URL is not proof of broadcast rights or permission to access it. Sources can be offline, region-limited, encrypted, or require an account. A successful link check confirms technical reachability only; it does not verify rights or guarantee playback. Continue only with streams you are authorised to access. MovieBox will not bypass DRM, logins, subscriptions, or region controls.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Back'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('I understand · Continue'),
+            ),
+          ],
+        ),
+      );
+      if (acknowledged == true) {
+        await preferences.setBool(_liveTvResearchNoticeKey, true);
+      }
+    } catch (_) {
+      // A preference-store failure must not crash the Live TV screen.
+    }
+  }
+
+  String _statusForChannel(Map<String, String> channel) {
+    final url = (channel['url'] ?? '').trim();
+    final known = _channelStatusByUrl[url];
+    if (known != null) return known;
+    switch (channel['accessState']) {
+      case 'official_free':
+        return 'Official free · source evidence and live probe required';
+      case 'community_unverified':
+        return 'Community/unverified · broadcast rights not verified';
+      case 'paid_subscription_pending':
+        return 'Paid subscription · provider entitlement not verified';
+      case 'playable_with_entitlement':
+        if (channel['providerEntitlementVerified'] == 'true' &&
+            channel['providerAuthenticated'] == 'true') {
+          return 'Playable with entitlement · provider entitlement verified';
+        }
+        return 'Paid subscription · entitlement verification required';
+      case 'app_link':
+        return 'Open official app/site';
+      case 'region_limited':
+        return 'Region-limited · discoverable, not playable in this region';
+      case 'offline':
+        return 'Offline/intermittent · last live probe unavailable';
+    }
+    if (_health.isQuarantined(url)) {
+      return 'Offline/intermittent · unavailable at last check; tap to retry';
+    }
+    return 'Not checked · tap to test';
+  }
+
+  Future<void> _openOfficialChannelPage(Map<String, String> channel) async {
+    final raw = (channel['officialUrl'] ?? '').trim();
+    final uri = Uri.tryParse(raw);
+    if (uri != null &&
+        uri.scheme.toLowerCase() == 'https' &&
+        uri.hasAuthority &&
+        uri.host.isNotEmpty) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+      return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'MovieBox cannot verify this paid channel entitlement. Use your provider’s official app or website.',
+        ),
+        duration: Duration(seconds: 6),
+      ),
+    );
   }
 
   @override
@@ -3831,9 +4739,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         forceRefresh: forceRefresh,
         userSources: widget.userPlaylists,
       );
+      final channelsWithGuide = await widget.engine.attachDeclaredEpg(channels);
       if (!mounted) return;
       setState(() {
-        if (channels.isNotEmpty) _channels = channels;
+        if (channelsWithGuide.isNotEmpty) _channels = channelsWithGuide;
         _loading = false;
         _refreshing = false;
         _error = _channels.isEmpty
@@ -3903,7 +4812,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               ),
               const SizedBox(height: 10),
               const Text(
-                'Supported: M3U/M3U8 links, imported .m3u/.m3u8 files, and .txt files with one HTTP(S) stream URL per line. Xtream providers can use their generated M3U link.',
+                'Supported: public M3U/M3U8 links and imported files. For a paid provider, use its HTTPS-generated M3U link (including compatible Xtream links); the link is stored securely on this device.',
                 style: TextStyle(color: _muted, fontSize: 12),
               ),
             ],
@@ -4085,6 +4994,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   Future<void> _playChannel(Map<String, String> channel) async {
     if (_checkingChannelUrl != null) return;
+    final initialState = channel['accessState'] ?? '';
+    if (initialState == 'app_link' || initialState == 'region_limited') {
+      await _openOfficialChannelPage(channel);
+      return;
+    }
     await _healthReady;
     final candidates = widget.engine.liveTvAlternates(channel, _channels);
     if (candidates.isEmpty) return;
@@ -4092,10 +5006,40 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     try {
       final probe = await widget.engine.probeLiveTvSources(candidates);
       final working = probe.working;
-      // Quarantine every failed alternate, not only when all feeds fail. This
-      // prevents a known-dead primary URL from being offered repeatedly.
-      await _health.quarantine(probe.failed);
+      // Record a status per URL without retaining credential-bearing URLs in
+      // persistent health storage. A reachable source is not a rights verdict.
+      for (final failed in probe.failed) {
+        final failedUrl = (failed['url'] ?? '').trim();
+        if (failedUrl.isNotEmpty) {
+          _channelStatusByUrl[failedUrl] =
+              'Offline / blocked / encrypted / sign-in required · region not verified';
+        }
+      }
       if (working != null) {
+        final workingUrl = (working['url'] ?? '').trim();
+        final entitlementVerified =
+            working['providerEntitlementVerified'] == 'true' &&
+            working['providerAuthenticated'] == 'true';
+        final credentialsPresent =
+            working['providerCredentialsPresent'] == 'true' ||
+            (working['authorization'] ?? '').isNotEmpty ||
+            (working['cookie'] ?? '').isNotEmpty ||
+            playlistUriContainsCredentials(Uri.tryParse(workingUrl) ?? Uri());
+        if (workingUrl.isNotEmpty) {
+          _channelStatusByUrl[workingUrl] = entitlementVerified
+              ? 'Playable with entitlement · provider authentication, entitlement and stream probe passed'
+              : (credentialsPresent ||
+                    working['accessState'] == 'paid_subscription_pending')
+              ? 'Paid subscription · provider authentication/entitlement not verified; use official app/site'
+              : 'Community/unverified · stream reachable; rights not verified';
+        }
+      }
+      // User playlists may contain credential-bearing stream URLs. Never copy
+      // those URLs into the persistent health registry.
+      await _health.quarantine(
+        probe.failed.where((item) => (item['userPlaylistId'] ?? '').isEmpty),
+      );
+      if (working != null && (working['userPlaylistId'] ?? '').isEmpty) {
         await _health.markHealthy(working['url'] ?? '');
       }
       if (!mounted) return;
@@ -4104,9 +5048,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'Is channel ke public feeds offline/blocked mile. Dead entries 20 minutes ke liye hide ki gayi hain; app unhe background me dobara check karegi.',
+              'No clear, reachable feed passed the check. It may be offline, blocked, encrypted, or login/subscription protected. The entry stays visible for research; playback was not started.',
             ),
-            duration: Duration(seconds: 6),
+            duration: Duration(seconds: 7),
           ),
         );
         return;
@@ -4121,11 +5065,31 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           ),
         );
       }
+      final entitlementVerified =
+          working['providerEntitlementVerified'] == 'true' &&
+          working['providerAuthenticated'] == 'true';
+      final credentialsPresent =
+          working['providerCredentialsPresent'] == 'true' ||
+          (working['authorization'] ?? '').isNotEmpty ||
+          (working['cookie'] ?? '').isNotEmpty ||
+          playlistUriContainsCredentials(
+            Uri.tryParse(working['url'] ?? '') ?? Uri(),
+          );
+      if ((credentialsPresent ||
+              working['accessState'] == 'paid_subscription_pending') &&
+          !entitlementVerified) {
+        // A successful playlist fetch or media probe is not an entitlement response.
+        await _openOfficialChannelPage(working);
+        return;
+      }
       final headers = <String, String>{
         if ((working['userAgent'] ?? '').isNotEmpty)
           'User-Agent': working['userAgent']!,
         if ((working['referrer'] ?? '').isNotEmpty)
           'Referer': working['referrer']!,
+        if ((working['authorization'] ?? '').isNotEmpty)
+          'Authorization': working['authorization']!,
+        if ((working['cookie'] ?? '').isNotEmpty) 'Cookie': working['cookie']!,
       };
       widget.onPlay(
         working['name'] ?? channel['name'] ?? 'Live TV',
@@ -4138,16 +5102,20 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       if (!mounted) return;
       setState(() => _checkingChannelUrl = null);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Channel health check failed: $error')),
+        const SnackBar(
+          content: Text(
+            'Channel check failed. Provider details are hidden to protect subscription data.',
+          ),
+        ),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final healthyCandidates = _channels.where((channel) {
-      return !_health.isQuarantined(channel['url'] ?? '');
-    }).toList();
+    // Keep all discovered entries visible; failed feeds show their status and
+    // can be manually rechecked instead of disappearing from the catalogue.
+    final candidateFeeds = List<Map<String, String>>.from(_channels);
     final countryOptions = <String, String>{};
     final categoryOptions = <String, String>{};
     for (final c in _channels) {
@@ -4174,7 +5142,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final sortedCategoryOptions = categoryOptions.entries.toList()
       ..sort((a, b) => a.value.compareTo(b.value));
     final filtered = filterLiveTvChannels(
-      healthyCandidates,
+      candidateFeeds,
       countryCode: _selectedCountry,
       categoryId: _selectedCategory,
       query: _query,
@@ -4344,7 +5312,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                '${filtered.length} of ${healthyCandidates.length} candidate feeds • India + South Asia + Asia + language/category playlists • refresh every 6h; dead feeds rechecked every 5m',
+                '${filtered.length} of ${candidateFeeds.length} discovered feeds • source status shown per channel • refresh every 6h; failed feeds rechecked every 5m',
                 style: const TextStyle(color: _muted, fontSize: 12),
               ),
             ),
@@ -4390,6 +5358,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                     itemBuilder: (_, i) {
                       final c = filtered[i];
                       final logo = c['logo'] ?? '';
+                      final status = _statusForChannel(c);
+                      final isPlayable = status.startsWith('Playable');
+                      final isUnavailable = status.startsWith('Unavailable');
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: _Card(
@@ -4411,24 +5382,66 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-                            subtitle: Text(
-                              [
-                                (c['categoryNames'] ?? '').isNotEmpty
-                                    ? c['categoryNames']!
-                                    : (c['group'] ?? 'Other'),
-                                if ((c['countryName'] ?? '').isNotEmpty)
-                                  (c['countryFlag'] ?? '') +
-                                      ' ' +
-                                      c['countryName']!,
-                                if ((c['language'] ?? '').isNotEmpty)
-                                  c['language']!,
-                              ].join(' • '),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: _cyan,
-                                fontSize: 11,
-                              ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  [
+                                    (c['categoryNames'] ?? '').isNotEmpty
+                                        ? c['categoryNames']!
+                                        : (c['group'] ?? 'Other'),
+                                    if ((c['countryName'] ?? '').isNotEmpty)
+                                      (c['countryFlag'] ?? '') +
+                                          ' ' +
+                                          c['countryName']!,
+                                    if ((c['language'] ?? '').isNotEmpty)
+                                      c['language']!,
+                                  ].join(' • '),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: _cyan,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                if ((c['nowProgramme'] ?? '').trim().isNotEmpty)
+                                  Text(
+                                    'NOW · ${c['nowProgramme']}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: _textPri,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                if ((c['nextProgramme'] ?? '')
+                                    .trim()
+                                    .isNotEmpty)
+                                  Text(
+                                    'NEXT · ${c['nextProgramme']}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: _muted,
+                                      fontSize: 10,
+                                    ),
+                                  ),
+                                Text(
+                                  '${c['source'] ?? 'Source unknown'} · $status',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isPlayable
+                                        ? Colors.greenAccent
+                                        : (isUnavailable
+                                              ? Colors.orangeAccent
+                                              : _muted),
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ],
                             ),
                             trailing: _checkingChannelUrl == (c['url'] ?? '')
                                 ? const SizedBox(
@@ -4439,9 +5452,17 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                       color: _cyan,
                                     ),
                                   )
-                                : const Icon(
-                                    Icons.play_circle_fill,
-                                    color: Colors.greenAccent,
+                                : Icon(
+                                    isPlayable
+                                        ? Icons.play_circle_fill
+                                        : (isUnavailable
+                                              ? Icons.warning_amber_rounded
+                                              : Icons.play_circle_outline),
+                                    color: isPlayable
+                                        ? Colors.greenAccent
+                                        : (isUnavailable
+                                              ? Colors.orangeAccent
+                                              : _muted),
                                   ),
                             onTap: () => _playChannel(c),
                           ),
@@ -4576,6 +5597,116 @@ class _HubScreenState extends State<HubScreen> {
     });
   }
 
+  Future<void> _openIndianCinemaSetup() async {
+    final uri = Uri.parse(
+      'https://indian-stremio-addon-production.up.railway.app/configure',
+    );
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Indian Cinema setup page unavailable.'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Indian Cinema setup unavailable: $error')),
+      );
+    }
+  }
+
+  Widget _buildIndiaRestrictionPanel() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+      child: _Card(
+        borderColor: Colors.orangeAccent.withValues(alpha: 0.45),
+        child: ExpansionTile(
+          leading: const Icon(Icons.gavel, color: Colors.orangeAccent),
+          title: const Text(
+            'Unavailable / restricted services in India',
+            style: TextStyle(
+              color: Colors.orangeAccent,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          subtitle: const Text(
+            'Historical restriction register • no stream links or playback routes',
+            style: TextStyle(color: _muted, fontSize: 11),
+          ),
+          children: [
+            for (final group in indiaRestrictedServiceGroups)
+              ExpansionTile(
+                title: Text(
+                  '${group.period} • ${group.services.length} services',
+                  style: const TextStyle(color: _textPri, fontSize: 13),
+                ),
+                subtitle: Text(
+                  group.basis,
+                  style: const TextStyle(color: _muted, fontSize: 10),
+                ),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final service in group.services)
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              service,
+                              style: const TextStyle(fontSize: 10),
+                            ),
+                            backgroundColor: Colors.orangeAccent.withValues(
+                              alpha: 0.10,
+                            ),
+                            side: BorderSide(
+                              color: Colors.orangeAccent.withValues(
+                                alpha: 0.25,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIndianCinemaSetupCard() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: _Card(
+        borderColor: _cyan.withValues(alpha: 0.35),
+        child: ListTile(
+          leading: const Icon(Icons.translate, color: _cyan, size: 30),
+          title: const Text(
+            'Indian Cinema • 16-language catalogue',
+            style: TextStyle(color: _textPri, fontWeight: FontWeight.w800),
+          ),
+          subtitle: const Text(
+            'Optional community catalogue. Configure it with your own TMDB credential, then add its generated manifest in Addons. Catalogue metadata does not guarantee a playable stream.',
+            style: TextStyle(color: _muted, fontSize: 11, height: 1.3),
+          ),
+          trailing: IconButton(
+            tooltip: 'Configure Indian Cinema',
+            onPressed: _openIndianCinemaSetup,
+            icon: const Icon(Icons.open_in_new, color: _cyan),
+          ),
+          onTap: _openIndianCinemaSetup,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openStreamingCatalogsSetup() async {
     final uri = Uri.parse(
       'https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/configure',
@@ -4660,6 +5791,8 @@ class _HubScreenState extends State<HubScreen> {
               textAlign: TextAlign.center,
               style: TextStyle(color: _muted, height: 1.5),
             ),
+            _buildIndianCinemaSetupCard(),
+            _buildIndiaRestrictionPanel(),
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: _openStreamingCatalogsSetup,
@@ -4767,64 +5900,72 @@ class _HubScreenState extends State<HubScreen> {
       return const Center(child: CircularProgressIndicator(color: _cyan));
     }
     if (_catalogs.isEmpty) return _emptyCatalogState();
-    return GridView.builder(
-      padding: const EdgeInsets.all(20),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 320,
-        mainAxisExtent: 140,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
-      ),
-      itemCount: _catalogs.length,
-      itemBuilder: (_, i) {
-        final catalog = _catalogs[i];
-        final types = [
-          if (catalog.types.contains('movie')) 'Movies',
-          if (catalog.types.contains('series')) 'Series',
-        ].join(' & ');
-        return _Card(
-          borderColor: _cyan.withValues(alpha: 0.42),
-          onTap: () => _openCatalog(catalog),
-          child: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [_cyan.withValues(alpha: 0.12), _panel],
-              ),
-            ),
+    return Column(
+      children: [
+        _buildIndianCinemaSetupCard(),
+        _buildIndiaRestrictionPanel(),
+        Expanded(
+          child: GridView.builder(
             padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  catalog.catalogName.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: _cyan,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 19,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '${catalog.addonName} • $types',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: _muted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 320,
+              mainAxisExtent: 140,
+              crossAxisSpacing: 16,
+              mainAxisSpacing: 16,
             ),
+            itemCount: _catalogs.length,
+            itemBuilder: (_, i) {
+              final catalog = _catalogs[i];
+              final types = [
+                if (catalog.types.contains('movie')) 'Movies',
+                if (catalog.types.contains('series')) 'Series',
+              ].join(' & ');
+              return _Card(
+                borderColor: _cyan.withValues(alpha: 0.42),
+                onTap: () => _openCatalog(catalog),
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [_cyan.withValues(alpha: 0.12), _panel],
+                    ),
+                  ),
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        catalog.catalogName.toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _cyan,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 19,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${catalog.addonName} • $types',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _muted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
-        );
-      },
+        ),
+      ],
     );
   }
 }
@@ -5105,7 +6246,7 @@ class _DetailsSheetState extends State<DetailsSheet> {
         _loadingStreams = false;
       });
     } catch (error, stackTrace) {
-      debugPrint(
+      safeMovieBoxDebugPrint(
         'MovieBox stream resolution failed for ${id}: $error\\n$stackTrace',
       );
       if (!mounted) return;
@@ -5316,7 +6457,7 @@ class _DetailsSheetState extends State<DetailsSheet> {
             const Padding(
               padding: EdgeInsets.all(16),
               child: Text(
-                'No streams found. Ensure Torrentio/MediaFusion addons are active.',
+                'No addon stream declared Public Domain or CC0 rights. Metadata remains available; unverified links are hidden.',
                 style: TextStyle(color: _muted, fontSize: 14),
               ),
             )
@@ -5386,6 +6527,16 @@ class _DetailsSheetState extends State<DetailsSheet> {
                                     ),
                                   ),
                               ],
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                'Provider-declared ${s.rightsLabel} · not independently verified',
+                                style: const TextStyle(
+                                  color: Colors.orangeAccent,
+                                  fontSize: 10,
+                                ),
+                              ),
                             ),
                             if (s.title.isNotEmpty) ...[
                               const SizedBox(height: 8),
@@ -5569,11 +6720,13 @@ class _DetailsSheetState extends State<DetailsSheet> {
 
 class SearchModal extends StatefulWidget {
   final CatalogEngine engine;
+  final List<ManagedAddon> addons;
   final void Function(Meta) onShowDetails;
 
   const SearchModal({
     super.key,
     required this.engine,
+    required this.addons,
     required this.onShowDetails,
   });
 
@@ -5596,7 +6749,7 @@ class _SearchModalState extends State<SearchModal> {
     if (_ctrl.text.trim().isEmpty) return;
     setState(() => _searching = true);
 
-    final items = await widget.engine.search(_ctrl.text);
+    final items = await widget.engine.search(_ctrl.text, addons: widget.addons);
 
     if (!mounted) return;
     setState(() {
