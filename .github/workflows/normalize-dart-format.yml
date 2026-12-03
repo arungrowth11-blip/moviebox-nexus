@@ -2,7 +2,7 @@ name: Normalize Dart formatting
 
 on:
   push:
-    branches: [fix/player-reliability-20261122, fix/auto-failure-diagnostics-20261125]
+    branches: [fix/player-reliability-20261122, fix/auto-failure-diagnostics-20261125, feat/android-tv-player-navigation-20261129]
   pull_request:
     branches: [main, feat/frostwire-jlibtorrent-bridge]
     types: [opened, reopened, synchronize, ready_for_review]

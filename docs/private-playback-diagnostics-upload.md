@@ -30,10 +30,8 @@ browser and shows a one-time user code. Sign in to GitHub, enter that code, revi
 approve the requested GitHub App access, then return to MovieBox and tap
 **I authorized GitHub**.
 
-GitHub returns short-lived user access and refresh tokens. MovieBox migrates legacy tokens once, then stores access/refresh tokens in an AES-256-GCM
-vault. The non-exportable key lives in Android Keystore; ciphertext lives only under app
-noBackupFilesDir. New writes do not use SharedPreferences or the legacy plugin. Old values
-are deleted only after a verified vault round-trip. MovieBox refreshes the access token when needed, and never writes
+GitHub returns short-lived user access and refresh tokens. MovieBox keeps these in
+Android encrypted storage, refreshes the access token when needed, and never writes
 tokens to diagnostic reports or logs. A newly captured failure report is automatically
 uploaded after authorization; existing latest reports are uploaded on the next player
 start. Uploaded report IDs are remembered locally to avoid duplicate writes.
@@ -52,6 +50,5 @@ reports are not part of those artifacts. Physical phone and Android TV playback 
 separate release gate.
 
 
-## Secret-storage boundary
-
-Secret values are AES-256-GCM encrypted with a non-exportable Android Keystore key and stored only beneath app noBackupFilesDir. They are not written to SharedPreferences, logs, diagnostics, analytics, GitHub source, or MovieBox servers. The legacy secure-storage plugin is used only to read and delete old values during verified one-time migration; it receives no new secret writes. Migration failure is fail-closed.
+## Keystore-only credentials
+New OAuth tokens, provider playlist URLs and imported playlist contents are encrypted using AES-256-GCM with a non-exportable Android Keystore key. Ciphertext is written only under app noBackupFilesDir. SharedPreferences stores non-secret source metadata and opaque vault IDs only. The previous secure-storage dependency is retained only for verified read/delete migration of values created by older app versions; new writes use the native vault.
