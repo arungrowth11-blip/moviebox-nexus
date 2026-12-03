@@ -47,6 +47,23 @@ def main() -> int:
     if "Download already-published release APK" in integration:
         raise SystemExit("Release APK download is still coupled to integration-tests.")
 
+    flutter_test_step = release.split("      - name: Run tests", 1)[1].split(
+        "      - name:", 1
+    )[0]
+    if "id: flutter-tests" not in flutter_test_step:
+        raise SystemExit("Flutter tests must expose a stable outcome for failure-only diagnostics.")
+    if 'python3 scripts/sanitize_ci_diagnostics.py "$raw_log" "$sanitized_log"' not in flutter_test_step:
+        raise SystemExit("Flutter test output must be sanitized before diagnostic retention.")
+    if 'rm -f "$raw_log"' not in flutter_test_step:
+        raise SystemExit("Raw Flutter test output must be deleted before artifact upload.")
+    flutter_artifact = release.split(
+        "      - name: Upload Flutter test failure diagnostics", 1
+    )[1].split("      - name:", 1)[0]
+    if "if: failure() && steps.flutter-tests.outcome == 'failure'" not in flutter_artifact:
+        raise SystemExit("Flutter diagnostics must upload only when the Flutter test step fails.")
+    if "MovieBox-Flutter-Test-Failure-Diagnostics" not in flutter_artifact or "retention-days: 7" not in flutter_artifact:
+        raise SystemExit("Flutter failure diagnostics need a bounded seven-day artifact.")
+
     # Pull-request workflows normally check out GitHub's synthetic merge ref.
     # Verify each job instead checks and records the exact source head SHA.
     for name, block in (
