@@ -1834,8 +1834,9 @@ class CatalogEngine {
           .send(request)
           .timeout(const Duration(seconds: 12));
       if (streamed.statusCode != 200) return null;
-      final response = await http.Response.fromStream(streamed)
-          .timeout(const Duration(seconds: 12));
+      final response = await http.Response.fromStream(
+        streamed,
+      ).timeout(const Duration(seconds: 12));
       if (response.bodyBytes.isEmpty ||
           response.bodyBytes.length > 15 * 1024 * 1024) {
         return null;
