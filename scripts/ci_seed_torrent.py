@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import ipaddress
 import signal
 import time
 from pathlib import Path
@@ -29,6 +30,7 @@ def main() -> int:
     parser.add_argument("--seed-dir", required=True, type=Path)
     parser.add_argument("--state-file", required=True, type=Path)
     parser.add_argument("--port", type=int, default=6881)
+    parser.add_argument("--peer-host", default="127.0.0.1")
     args = parser.parse_args()
 
     video = args.video.resolve()
@@ -41,6 +43,12 @@ def main() -> int:
         raise SystemExit(f"Seed video must exceed 8 MiB; got {size} bytes.")
     if not 1 <= args.port <= 65535:
         raise SystemExit("Invalid peer port.")
+    try:
+        peer_address = ipaddress.ip_address(args.peer_host)
+    except ValueError as exc:
+        raise SystemExit("Peer host must be a literal IPv4 or IPv6 address.") from exc
+    if peer_address.version != 4:
+        raise SystemExit("The Android emulator CI peer must use IPv4.")
 
     seed_dir.mkdir(parents=True, exist_ok=True)
     # Deliberately exercise a nested torrent path like real release torrents.
@@ -94,7 +102,7 @@ def main() -> int:
     seek_offset = 4 * 1024 * 1024
     state = {
         "info_hash": info_hash,
-        "peer_endpoint": f"127.0.0.1:{args.port}",
+        "peer_endpoint": f"{peer_address.compressed}:{args.port}",
         "size_bytes": len(video_bytes),
         "first_hex": video_bytes[:16].hex(),
         "seek_offset": seek_offset,

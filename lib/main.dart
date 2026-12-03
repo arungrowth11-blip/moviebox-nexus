@@ -1816,40 +1816,49 @@ class CatalogEngine {
   ) async {
     final enabled = sources.where((source) => source.enabled).take(20).toList();
     if (enabled.isEmpty) return <Map<String, String>>[];
+
+    Future<String?> readRemotePlaylist(Uri uri) async {
+      if (!uri.hasAuthority ||
+          !{'http', 'https'}.contains(uri.scheme.toLowerCase()) ||
+          uri.host.isEmpty ||
+          !playlistUriTransportIsSecure(uri)) {
+        return null;
+      }
+      final request = http.Request('GET', uri)
+        ..followRedirects = false
+        ..headers.addAll(const {
+          'User-Agent': 'MovieBoxNexus/1.2',
+          'Accept': '*/*',
+        });
+      final streamed = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 12));
+      if (streamed.statusCode != 200) return null;
+      final response = await http.Response.fromStream(streamed)
+          .timeout(const Duration(seconds: 12));
+      if (response.bodyBytes.isEmpty ||
+          response.bodyBytes.length > 15 * 1024 * 1024) {
+        return null;
+      }
+      return response.body;
+    }
+
     final batches = await Future.wait(
       enabled.map((source) async {
         try {
           String body;
           var sourceCredentialsPresent = false;
           if (source.secureUrlKey.isNotEmpty) {
+            // Credential-bearing provider URLs are read only from the native
+            // Android Keystore-backed vault, never from preferences or source JSON.
             final rawUrl =
                 await _liveTvCredentialStorage.read(key: source.secureUrlKey) ??
                 '';
             final uri = Uri.tryParse(rawUrl);
-            if (uri == null ||
-                !uri.hasAuthority ||
-                !{'http', 'https'}.contains(uri.scheme) ||
-                uri.host.isEmpty ||
-                !playlistUriTransportIsSecure(uri))
-              return <Map<String, String>>[];
-            final request = http.Request('GET', uri)
-              ..followRedirects = false
-              ..headers.addAll(const {
-                'User-Agent': 'MovieBoxNexus/1.2',
-                'Accept': '*/*',
-              });
-            final streamed = await _client
-                .send(request)
-                .timeout(const Duration(seconds: 12));
-            if (streamed.statusCode >= 300 && streamed.statusCode < 400)
-              return <Map<String, String>>[];
-            final response = await http.Response.fromStream(
-              streamed,
-            ).timeout(const Duration(seconds: 12));
-            if (response.statusCode != 200 ||
-                response.bodyBytes.length > 15 * 1024 * 1024)
-              return <Map<String, String>>[];
-            body = response.body;
+            if (uri == null) return <Map<String, String>>[];
+            final loaded = await readRemotePlaylist(uri);
+            if (loaded == null) return <Map<String, String>>[];
+            body = loaded;
             sourceCredentialsPresent = playlistUriContainsCredentials(uri);
           } else if (source.secureContentKey.isNotEmpty) {
             body =
@@ -1857,29 +1866,60 @@ class CatalogEngine {
                   key: source.secureContentKey,
                 ) ??
                 '';
-            if (body.isEmpty || body.length > 15 * 1024 * 1024)
+            if (body.isEmpty || utf8.encode(body).length > 15 * 1024 * 1024) {
               return <Map<String, String>>[];
+            }
+            sourceCredentialsPresent = playlistTextContainsCredentials(body);
+          } else if (source.localPath.isNotEmpty) {
+            // File-picker imports keep only the user-selected app-readable path
+            // in source metadata. Bound file size before reading its contents.
+            final file = File(source.localPath);
+            if (!await file.exists()) return <Map<String, String>>[];
+            final size = await file.length();
+            if (size <= 0 || size > 15 * 1024 * 1024) {
+              return <Map<String, String>>[];
+            }
+            body = await file.readAsString();
+            sourceCredentialsPresent = playlistTextContainsCredentials(body);
+          } else if (source.url.isNotEmpty) {
+            final uri = Uri.tryParse(source.url.trim());
+            // A credential-bearing URL must first be moved to the encrypted
+            // vault. Never accept it from a plain source URL field.
+            if (uri == null ||
+                playlistUriContainsCredentials(uri) ||
+                !playlistUriTransportIsSecure(uri)) {
+              return <Map<String, String>>[];
+            }
+            final loaded = await readRemotePlaylist(uri);
+            if (loaded == null) return <Map<String, String>>[];
+            body = loaded;
+            sourceCredentialsPresent = false;
           } else {
             return <Map<String, String>>[];
           }
-          if (playlistTextHasMalformedAuthDirective(body))
+
+          if (body.isEmpty || utf8.encode(body).length > 15 * 1024 * 1024) {
             return <Map<String, String>>[];
+          }
+          if (playlistTextHasMalformedAuthDirective(body)) {
+            return <Map<String, String>>[];
+          }
           return parsePlaylistDocument(body, source: source.name)
               .take(10000)
               .map((channel) {
                 final uri = Uri.tryParse(channel['url'] ?? '');
                 final credentialsPresent =
                     sourceCredentialsPresent ||
+                    (uri != null && playlistUriContainsCredentials(uri)) ||
                     (channel['authorization'] ?? '').isNotEmpty ||
-                    (channel['cookie'] ?? '').isNotEmpty ||
-                    (uri != null && playlistUriContainsCredentials(uri));
+                    (channel['cookie'] ?? '').isNotEmpty;
                 return <String, String>{
                   ...channel,
                   'source': 'My playlist · ' + source.name,
                   'userPlaylistId': source.id,
                   'providerCredentialsPresent': credentialsPresent.toString(),
-                  // A credential-bearing playlist response does not prove
-                  // provider account authentication or channel entitlement.
+                  // Credentials in an imported playlist do not prove that the
+                  // user has authenticated or that this channel is entitled.
                   'providerAuthenticated': 'false',
                   'providerEntitlementVerified': 'false',
                   'accessState': credentialsPresent

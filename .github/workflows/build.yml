@@ -1544,7 +1544,8 @@ jobs:
             --video "$seed_dir/moviebox-ci-video.mp4" \
             --seed-dir "$seed_dir" \
             --state-file "$state_file" \
-            --port 6881 > "$RUNNER_TEMP/moviebox-local-seed.log" 2>&1 &
+            --port 6881 \\
+            --peer-host 10.0.2.2 > "$RUNNER_TEMP/moviebox-local-seed.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/moviebox-local-seed.pid"
 
           for attempt in $(seq 1 90); do
@@ -1627,9 +1628,7 @@ jobs:
           }
           trap collect_moviebox_diagnostics EXIT
 
-          # Route emulator loopback peer traffic to the runner-host seeder.
-          adb reverse tcp:6881 tcp:6881
-          adb reverse --list
+          # Reach the runner-host seeder through the emulator's host-gateway IP.
 
           # Run the complete Flutter integration suite as one Bash process.
           # The emulator-runner action splits its "script" input into individual

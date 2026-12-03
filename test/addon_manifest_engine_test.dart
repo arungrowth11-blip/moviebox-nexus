@@ -276,13 +276,13 @@ void main() {
         } else if (path == '/fast/stream/movie/$id.json') {
           await sendJson(request.response, {
             'streams': [
-              {'title': 'Fast result', 'url': 'https://media.example/fast.mp4'},
+              {'title': 'Fast result', 'url': 'https://media.example/fast.mp4', 'license': 'CC0 1.0'},
             ],
           });
         } else if (path == '/slow/stream/movie/$id.json') {
           await sendJson(request.response, {
             'streams': [
-              {'title': 'Slow result', 'url': 'https://media.example/slow.mp4'},
+              {'title': 'Slow result', 'url': 'https://media.example/slow.mp4', 'license': 'CC0 1.0'},
             ],
           });
         } else {
