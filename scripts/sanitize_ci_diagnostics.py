@@ -24,7 +24,7 @@ REDACTIONS = (
     ),
     (re.compile(r"""\b[a-fA-F0-9]{40}\b"""), "<redacted-infohash>"),
     (re.compile(r"""(?i)\b[A-Z2-7]{32}\b"""), "<redacted-infohash>"),
-    (re.compile(r"""(?i)(?<![0-9a-f:])(?:(?:[0-9a-f]{1,4}:){1,7}|:)(?::[0-9a-f]{1,4}){1,7}(?![0-9a-f:])|(?<![0-9a-f:])::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}(?![0-9a-f:])"""), "<redacted-ip>"),
+    (re.compile(r"""(?<![0-9a-f:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}|::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:|::)(?![0-9a-f:])""", re.IGNORECASE), "<redacted-ip>"),
     (re.compile(r"""\b(?:\d{1,3}\.){3}\d{1,3}\b"""), "<redacted-ip>"),
     (
         re.compile(r"""(?:/data/(?:user|user_de)/\d+/[^\s"'<>]*|/data/data/[^\s"'<>]*|/data/media/\d+/[^\s"'<>]*|/storage/emulated/\d+/[^\s"'<>]*|/storage/self/primary/[^\s"'<>]*|/storage/[A-Fa-f0-9-]{4,}/[^\s"'<>]*|/mnt/sdcard/[^\s"'<>]*|/sdcard/[^\s"'<>]*|/home/[^\s"'<>]*)"""),
