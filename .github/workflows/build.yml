@@ -653,7 +653,34 @@ jobs:
         run: flutter analyze --no-pub --no-fatal-infos
 
       - name: Run tests
-        run: flutter test --no-pub
+        id: flutter-tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw_log="$RUNNER_TEMP/moviebox-flutter-test-output.log"
+          diagnostics_dir="$RUNNER_TEMP/moviebox-flutter-test-diagnostics"
+          sanitized_log="$diagnostics_dir/flutter-test-failure.txt"
+          mkdir -p "$diagnostics_dir"
+          set +e
+          flutter test --no-pub --reporter expanded > "$raw_log" 2>&1
+          test_status=$?
+          set -e
+          python3 scripts/sanitize_ci_diagnostics.py "$raw_log" "$sanitized_log"
+          cat "$sanitized_log"
+          rm -f "$raw_log"
+          if [ "$test_status" -ne 0 ]; then
+            exit "$test_status"
+          fi
+          rm -f "$sanitized_log"
+
+      - name: Upload Flutter test failure diagnostics
+        if: failure() && steps.flutter-tests.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MovieBox-Flutter-Test-Failure-Diagnostics
+          path: ${{ runner.temp }}/moviebox-flutter-test-diagnostics/flutter-test-failure.txt
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Configure and validate release APK signing
         shell: bash
