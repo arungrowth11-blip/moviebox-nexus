@@ -1330,7 +1330,7 @@ class CatalogEngine {
               id: catalog.id,
               query: normalized,
             );
-            return fetchRow(
+            return await fetchRow(
               uri.toString(),
               null,
               type: type,
