@@ -1052,6 +1052,8 @@ class CatalogEngine {
       '-',
     );
     final safeLabel = label.length > 40 ? label.substring(0, 40) : label;
+
+
     final host = uri?.host.toLowerCase();
     return (safeLabel.isEmpty ? 'catalogue' : safeLabel) +
         '@' +
