@@ -1,43 +1,59 @@
 # MovieBox Nexus OS
 
-Flutter Android TV + mobile starter assembled from the submitted DeepSeek source, with selected reliability fixes and a reproducible GitHub Actions workflow.
+MovieBox Nexus OS is a Flutter application for Android phones and Android TV. It combines manifest-driven VOD discovery, worldwide Live TV discovery, user-configured media sources, and a native Android torrent-to-HTTP playback bridge.
 
-## Build
-1. Install Flutter stable and Android SDK.
+> **Release status:** Source-level features and CI checks are still under validation. Do not treat a green unit-test run or an emulator APK as proof of production release readiness. See [Final hardening and release acceptance](docs/final-hardening-release-gates.md).
+
+## Build and test
+
+The repository CI pins Flutter 3.50.0 and Java 21 and builds a signed release APK using the configured signing material.
+
+For a local development build:
+
+1. Install Flutter 3.50.0, Android SDK/platform tools, Java 21, and Python 3.
 2. Run `flutter pub get`.
-3. Run `dart format lib test`.
+3. Run `dart format --output=none --set-exit-if-changed lib test integration_test`.
 4. Run `flutter analyze`.
 5. Run `flutter test`.
-6. Run `flutter build apk --release`.
+6. Run the native Android JVM tests through the Android Gradle project.
+7. Run `flutter build apk --release` with a valid signing configuration.
 
-GitHub Actions runs formatting, analysis, tests, and release APK packaging. A successful workflow is the acceptance gate; source inspection alone is not a build guarantee.
+The GitHub Actions workflow additionally verifies the exact checked-out source SHA, sanitizes diagnostic output, builds and verifies the release APK certificate, installs and launches that exact APK in an emulator, and runs the seeded-torrent/Media3 integration test. A CI success is necessary but does not replace the physical-device checks below.
 
-## Important runtime notes
-- The seven tabs are retained: Home, Theaters, Anime, Mood, Live TV, OTT Hubs, Addons.
-- Addons are Stremio-compatible manifest/stream endpoints. Temporarily offline addons are retained instead of silently deleted.
-- Torrent hashes are handed to an installed external torrent-capable app. This project does not bundle TorrServer; do not assume a local TorrServer exists.
-- IPTV sources may be HTTP; Android cleartext traffic is enabled for compatibility. Prefer trusted HTTPS playlists and addon URLs.
-- Stream availability and codec support depend on third-party providers and the Android device.
+## App capabilities
 
+- **Navigation:** Home, Theaters, Anime, Mood, Live TV, OTT Hubs, and Addons.
+- **VOD discovery:** Stremio-compatible addon manifests drive catalogs and search only when the manifest explicitly declares those resources/capabilities. Catalog metadata is not a playable stream. A title is playable only when a configured provider separately returns a usable media resource.
+- **India and global shelves:** India-specific catalogs are shown only when a configured source declares them. Global shelves are labelled Global; an empty/offline feed remains empty and shows retry/configuration guidance instead of fabricated titles.
+- **Playback:** Direct HTTP(S) media can use the in-app player. Android includes an embedded libtorrent bridge that exposes verified torrent pieces through a local HTTP byte-range endpoint for Media3 playback. A successful torrent metadata lookup or HTTP range response alone is not accepted as sustained playback; playback-clock, seek, cleanup, and lifecycle checks remain required.
+- **Live TV:** M3U/M3U8 URL and file imports, playlist parsing, country/category/language enrichment, search/filtering, health checks, and declared XMLTV Now/Next data are supported. Public feed entries remain candidates until their provenance and live reachability are checked.
+- **Android TV:** Player OSD and remote navigation support are implemented in source, including media play/pause commands, D-pad handling, player Back navigation, and tab-history handling. Physical Android TV acceptance is still required.
+- **Diagnostics:** Bounded failure reports are retained in app-private storage and sanitized across Dart, Kotlin, Python CI, and the upload boundary.
 
-## Functional revision (November 2026)
+## Security and provider boundaries
 
-- Live TV uses multiple public India/Hindi M3U playlist mirrors, a tolerant parser, search, retry and refresh.
-- OTT Hubs now opens provider-specific movie and series catalogs for the five IDs actually declared by the connected Streaming Catalogs manifest (Netflix, Prime Video, Disney+, HBO Max, Apple TV+). SonyLIV, ZEE5 and JioCinema remain visible but are clearly marked as requiring their own catalog addon; generic fallback titles are not mislabeled as provider originals.
-- Popular Movies and Popular Series are labeled honestly rather than presenting a global fallback as an India-specific Top 10.
-- Direct HTTP(S) streams can play in the built-in player or be sent explicitly to VLC. Raw torrent/magnet results are not sent to Stremio/VLC because they require a debrid/TorrServer resolver to produce a playable HTTP stream.
-- Addon stream requests are parallelized with per-addon timeouts and deduplication. Comet is offered as an optional configure-first source; its generated manifest can be added by the user.
+- Android global cleartext traffic is disabled. Emulator loopback exceptions are limited to the local CI fixture.
+- Cross-origin or TLS-downgrade redirects strip authorization, cookies, and referrer headers. Media3 receives only an allowlist of non-sensitive request headers.
+- Credential-bearing user playlist URLs and imported provider content are stored through the Android Keystore-backed vault; SharedPreferences holds opaque IDs and non-secret metadata. Credentials must never be copied into analytics, logs, GitHub, or MovieBox servers.
+- A paid playlist is not entitled merely because credentials are present or a URL responds. The user's own provider source, accepted provider authentication, valid media resource, and safe playback request must all be established. The provider's terms and territorial restrictions continue to apply.
+- Protected/encrypted HLS/DASH content is rejected unless a supported, provider-authorised playback configuration exists. DRM bypass, licence spoofing, credential sharing, geoblock circumvention, and mirror-stream substitution are not supported.
+- Public/community playlist membership and a successful probe do not establish copyright, broadcast rights, or entitlement. Keep community/unverified and paid-pending sources labelled honestly.
+- GitHub handset-diagnostic upload stays disabled until the user configures a GitHub App and dedicated private diagnostics repository and completes device authorization. No GitHub PAT, private key, client secret, or long-lived token belongs in the APK.
 
+## Explicitly not yet supported or not release-accepted
 
-## India and worldwide catalogue behavior
+- Direct authenticated Xtream-style API login; user-provided M3U/M3U8 subscription playlist import is the current supported route.
+- Provider-issued DRM licence URL/scheme/header/session configuration for Media3.
+- An authoritative global territorial-rights database or complete provider-by-country VOD availability map.
+- Complete official provider deep-link coverage and region-specific VOD fallbacks.
+- A full, independently verified classification of every public Live TV entry as official-free.
+- Physical Android phone acceptance: first frame, sustained playback, seek, exit/cleanup, and background/resume.
+- Physical Android TV acceptance: OSD hide/reveal, OK/play/pause, D-pad seek, player Back to source list, tab Back history, and root exit confirmation.
+- Real owner-authorised paid-provider entitlement testing and representative live-feed/EPG acceptance.
 
-- Home reads Indian movie and series shelves from catalogues declared by configured Stremio-compatible addon manifests, including the seeded IndiaStreams manifest. Empty or offline catalogues remain empty and show retry/configuration guidance; no sample titles or stream URLs are inserted.
-- OTT Hubs discovers provider catalogues from configured addon manifests. A catalogue feed supplies metadata only unless a separate addon/provider declares playable stream resources.
-- The optional Indian Cinema community catalogue supports multiple Indian languages and requires the user's own TMDB credential during its external configuration flow. Its generated manifest must be installed by the user in Addons.
-- Global popular rows and genre rails are explicitly labelled Global and are not presented as India-specific rankings.
-- Historical Indian restricted-service names are shown only in an informational register. They are not installed as addons or offered as stream/playback routes. The February 2026 group is marked as press-reported rather than an official published MIB list.
+These are release gates, not reasons to insert mock titles, dummy streams, shared subscriptions, or unsupported provider claims.
 
+## Source references
 
-- Universal Search queries global Cinemeta plus configured addon catalogues only when their manifests explicitly declare the Stremio search extra. Addons without search capability are not probed with guessed routes.
-- The Home OTT dock only displays built-in brands with a declared catalogue feed. Other configured providers appear through manifest-driven OTT Hubs/India shelves rather than empty provider placeholders.
-- Global series are also discoverable through genre-specific shelves; configured OTT/addon catalogues remain available in OTT Hubs.
+- [Final hardening and release acceptance](docs/final-hardening-release-gates.md)
+- [Private playback diagnostics upload configuration](docs/private-playback-diagnostics-upload.md)
