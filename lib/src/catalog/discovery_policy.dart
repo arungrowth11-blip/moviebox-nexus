@@ -65,36 +65,34 @@ class CatalogSourceHealthRegistry {
     final key = _key(sourceId);
     if (key.isEmpty) return;
     final entry = _entries.putIfAbsent(key, _CatalogSourceHealthEntry.new);
-    entry.failureCount = entry.failureCount < 16
-        ? entry.failureCount + 1
-        : 16;
+    entry.failureCount = entry.failureCount < 16 ? entry.failureCount + 1 : 16;
     entry.lastFailureAt = now ?? _clock();
-    final exponent = entry.failureCount - 1 > 5
-        ? 5
-        : entry.failureCount - 1;
+    final exponent = entry.failureCount - 1 > 5 ? 5 : entry.failureCount - 1;
     final exponentialDelay = _baseDelaySeconds * (1 << exponent);
     final delaySeconds = exponentialDelay > _maxDelaySeconds
         ? _maxDelaySeconds
         : exponentialDelay;
-    entry.retryAt = entry.lastFailureAt!.add(
-      Duration(seconds: delaySeconds),
-    );
+    entry.retryAt = entry.lastFailureAt!.add(Duration(seconds: delaySeconds));
     _trim();
   }
 
   List<CatalogSourceHealthSnapshot> get snapshots {
     final now = _clock();
-    final result = _entries.entries.map((entry) {
-      final value = entry.value;
-      return CatalogSourceHealthSnapshot(
-        sourceId: entry.key,
-        failureCount: value.failureCount,
-        coolingDown: value.retryAt != null && value.retryAt!.isAfter(now),
-        lastSuccessAt: value.lastSuccessAt,
-        retryAt: value.retryAt,
-      );
-    }).toList(growable: false)
-      ..sort((a, b) => a.sourceId.compareTo(b.sourceId));
+    final result =
+        _entries.entries
+            .map((entry) {
+              final value = entry.value;
+              return CatalogSourceHealthSnapshot(
+                sourceId: entry.key,
+                failureCount: value.failureCount,
+                coolingDown:
+                    value.retryAt != null && value.retryAt!.isAfter(now),
+                lastSuccessAt: value.lastSuccessAt,
+                retryAt: value.retryAt,
+              );
+            })
+            .toList(growable: false)
+          ..sort((a, b) => a.sourceId.compareTo(b.sourceId));
     return result;
   }
 
@@ -145,9 +143,7 @@ Future<List<T>> runCatalogTasksBounded<T>(
     }
   }
 
-  await Future.wait(
-    List<Future<void>>.generate(concurrency, (_) => worker()),
-  );
+  await Future.wait(List<Future<void>>.generate(concurrency, (_) => worker()));
   return output.cast<T>();
 }
 
@@ -169,16 +165,18 @@ List<String> catalogIdentityKeys({
   final normalizedName = name
       .trim()
       .toLowerCase()
-      .replaceAll(
-        RegExp(r'''[.,!?:;()'"“”‘’\[\]{}\-_/]+'''),
-        ' ',
-      )
+      .replaceAll(RegExp(r'''[.,!?:;()'"“”‘’\[\]{}\-_/]+'''), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
   final yearMatch = RegExp(r'\b(18|19|20|21)\d{2}\b').firstMatch(year);
   if (normalizedName.length > 1 && yearMatch != null) {
     keys.add(
-      'title:' + normalizedType + ':' + normalizedName + ':' + yearMatch.group(0)!,
+      'title:' +
+          normalizedType +
+          ':' +
+          normalizedName +
+          ':' +
+          yearMatch.group(0)!,
     );
   }
   return keys;
@@ -205,10 +203,9 @@ List<T> mergeCatalogResults<T>(
   }
 
   for (final item in input) {
-    final keys = identityKeys(item)
-        .map((key) => key.trim())
-        .where((key) => key.isNotEmpty)
-        .toSet();
+    final keys = identityKeys(
+      item,
+    ).map((key) => key.trim()).where((key) => key.isNotEmpty).toSet();
     final matches = <int>{};
     for (final key in keys) {
       final found = keyToIndex[key];

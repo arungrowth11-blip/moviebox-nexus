@@ -62,10 +62,7 @@ void main() {
       'https://catalog.example/config/path?api_key=do-not-store',
     );
     expect(registry.snapshots.single.sourceId, 'catalog.example');
-    expect(
-      registry.snapshots.single.sourceId,
-      isNot(contains('do-not-store')),
-    );
+    expect(registry.snapshots.single.sourceId, isNot(contains('do-not-store')));
   });
 
   test('bounded tasks preserve order and cap simultaneous work', () async {
@@ -137,148 +134,155 @@ void main() {
     );
   });
 
-  test('universal search fans out, deduplicates and attributes sources', () async {
-    await _withRealHttpClient(() async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final requestedPaths = <String>[];
-      final base = 'http://127.0.0.1:' + server.port.toString();
+  test(
+    'universal search fans out, deduplicates and attributes sources',
+    () async {
+      await _withRealHttpClient(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final requestedPaths = <String>[];
+        final base = 'http://127.0.0.1:' + server.port.toString();
 
-      Map<String, dynamic> manifest(
-        String id,
-        String name, {
-        required bool searchable,
-      }) => {
-        'id': id,
-        'name': name,
-        'version': '1.0.0',
-        'types': ['movie'],
-        'resources': ['catalog'],
-        'catalogs': [
-          {
-            'type': 'movie',
-            'id': 'films',
-            'name': name,
-            'extra': searchable
-                ? [
-                    {'name': 'search', 'isRequired': false},
-                  ]
-                : <Map<String, Object>>[],
-          },
-        ],
-      };
+        Map<String, dynamic> manifest(
+          String id,
+          String name, {
+          required bool searchable,
+        }) => {
+          'id': id,
+          'name': name,
+          'version': '1.0.0',
+          'types': ['movie'],
+          'resources': ['catalog'],
+          'catalogs': [
+            {
+              'type': 'movie',
+              'id': 'films',
+              'name': name,
+              'extra': searchable
+                  ? [
+                      {'name': 'search', 'isRequired': false},
+                    ]
+                  : <Map<String, Object>>[],
+            },
+          ],
+        };
 
-      server.listen((request) async {
-        requestedPaths.add(request.uri.path);
-        switch (request.uri.path) {
-          case '/catalog/movie/top/search=arrival.json':
-            await _sendJson(request.response, {
-              'metas': [
-                {
-                  'id': 'tt0113481',
-                  'type': 'movie',
-                  'name': 'Arrival',
-                  'year': '2016',
-                  'poster': 'https://images.example/arrival.jpg',
-                },
-              ],
-            });
-            return;
-          case '/catalog/series/top/search=arrival.json':
-            await _sendJson(request.response, {'metas': <Object>[]});
-            return;
-          case '/alpha/manifest.json':
-            await _sendJson(
-              request.response,
-              manifest('org.alpha', 'Alpha', searchable: true),
-            );
-            return;
-          case '/beta/manifest.json':
-            await _sendJson(
-              request.response,
-              manifest('org.beta', 'Beta', searchable: true),
-            );
-            return;
-          case '/limited/manifest.json':
-            await _sendJson(
-              request.response,
-              manifest('org.limited', 'Limited', searchable: false),
-            );
-            return;
-          case '/alpha/catalog/movie/films/search=arrival.json':
-            await _sendJson(request.response, {
-              'metas': [
-                {
-                  'id': 'alpha:movie:44',
-                  'type': 'movie',
-                  'name': 'ARRIVAL!',
-                  'year': '2016',
-                  'description': 'A longer synopsis supplied by Alpha.',
-                },
-              ],
-            });
-            return;
-          case '/beta/catalog/movie/films/search=arrival.json':
-            await _sendJson(request.response, {
-              'metas': [
-                {
-                  'id': 'tt0113481',
-                  'type': 'movie',
-                  'name': 'Arrival',
-                  'year': '2016',
-                  'genres': ['Drama', 'Science Fiction'],
-                },
-                {
-                  'id': 'tt9000001',
-                  'type': 'movie',
-                  'name': 'Arrival: The Documentary',
-                  'year': '2023',
-                },
-              ],
-            });
-            return;
-          default:
-            request.response.statusCode = HttpStatus.notFound;
-            await request.response.close();
+        server.listen((request) async {
+          requestedPaths.add(request.uri.path);
+          switch (request.uri.path) {
+            case '/catalog/movie/top/search=arrival.json':
+              await _sendJson(request.response, {
+                'metas': [
+                  {
+                    'id': 'tt0113481',
+                    'type': 'movie',
+                    'name': 'Arrival',
+                    'year': '2016',
+                    'poster': 'https://images.example/arrival.jpg',
+                  },
+                ],
+              });
+              return;
+            case '/catalog/series/top/search=arrival.json':
+              await _sendJson(request.response, {'metas': <Object>[]});
+              return;
+            case '/alpha/manifest.json':
+              await _sendJson(
+                request.response,
+                manifest('org.alpha', 'Alpha', searchable: true),
+              );
+              return;
+            case '/beta/manifest.json':
+              await _sendJson(
+                request.response,
+                manifest('org.beta', 'Beta', searchable: true),
+              );
+              return;
+            case '/limited/manifest.json':
+              await _sendJson(
+                request.response,
+                manifest('org.limited', 'Limited', searchable: false),
+              );
+              return;
+            case '/alpha/catalog/movie/films/search=arrival.json':
+              await _sendJson(request.response, {
+                'metas': [
+                  {
+                    'id': 'alpha:movie:44',
+                    'type': 'movie',
+                    'name': 'ARRIVAL!',
+                    'year': '2016',
+                    'description': 'A longer synopsis supplied by Alpha.',
+                  },
+                ],
+              });
+              return;
+            case '/beta/catalog/movie/films/search=arrival.json':
+              await _sendJson(request.response, {
+                'metas': [
+                  {
+                    'id': 'tt0113481',
+                    'type': 'movie',
+                    'name': 'Arrival',
+                    'year': '2016',
+                    'genres': ['Drama', 'Science Fiction'],
+                  },
+                  {
+                    'id': 'tt9000001',
+                    'type': 'movie',
+                    'name': 'Arrival: The Documentary',
+                    'year': '2023',
+                  },
+                ],
+              });
+              return;
+            default:
+              request.response.statusCode = HttpStatus.notFound;
+              await request.response.close();
+          }
+        });
+
+        final engine = app.CatalogEngine(cinemetaBaseUrl: base);
+        final addons = [
+          app.ManagedAddon(
+            name: 'Alpha',
+            manifestUrl: base + '/alpha/manifest.json',
+            baseUrl: base + '/alpha',
+          ),
+          app.ManagedAddon(
+            name: 'Beta',
+            manifestUrl: base + '/beta/manifest.json',
+            baseUrl: base + '/beta',
+          ),
+          app.ManagedAddon(
+            name: 'Limited',
+            manifestUrl: base + '/limited/manifest.json',
+            baseUrl: base + '/limited',
+          ),
+        ];
+
+        try {
+          final results = await engine.search('arrival', addons: addons);
+          expect(results, hasLength(2));
+          final arrival = results.singleWhere((item) => item.year == '2016');
+          expect(
+            arrival.sourceNames,
+            containsAll(['Cinemeta', 'Alpha', 'Beta']),
+          );
+          expect(arrival.poster, 'https://images.example/arrival.jpg');
+          expect(arrival.description, contains('longer synopsis'));
+          expect(arrival.genres, contains('Science Fiction'));
+          expect(
+            requestedPaths,
+            isNot(contains('/limited/catalog/movie/films/search=arrival.json')),
+            reason:
+                'An addon without a declared search extra must not be queried.',
+          );
+          expect(engine.sourceHealth.coolingDownCount, 0);
+        } finally {
+          engine.close();
+          await server.close(force: true);
         }
       });
-
-      final engine = app.CatalogEngine(cinemetaBaseUrl: base);
-      final addons = [
-        app.ManagedAddon(
-          name: 'Alpha',
-          manifestUrl: base + '/alpha/manifest.json',
-          baseUrl: base + '/alpha',
-        ),
-        app.ManagedAddon(
-          name: 'Beta',
-          manifestUrl: base + '/beta/manifest.json',
-          baseUrl: base + '/beta',
-        ),
-        app.ManagedAddon(
-          name: 'Limited',
-          manifestUrl: base + '/limited/manifest.json',
-          baseUrl: base + '/limited',
-        ),
-      ];
-
-      try {
-        final results = await engine.search('arrival', addons: addons);
-        expect(results, hasLength(2));
-        final arrival = results.singleWhere((item) => item.year == '2016');
-        expect(arrival.sourceNames, containsAll(['Cinemeta', 'Alpha', 'Beta']));
-        expect(arrival.poster, 'https://images.example/arrival.jpg');
-        expect(arrival.description, contains('longer synopsis'));
-        expect(arrival.genres, contains('Science Fiction'));
-        expect(
-          requestedPaths,
-          isNot(contains('/limited/catalog/movie/films/search=arrival.json')),
-          reason: 'An addon without a declared search extra must not be queried.',
-        );
-        expect(engine.sourceHealth.coolingDownCount, 0);
-      } finally {
-        engine.close();
-        await server.close(force: true);
-      }
-    });
-  });
+    },
+  );
 }

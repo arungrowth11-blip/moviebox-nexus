@@ -618,10 +618,7 @@ class Meta {
     this.sourceNames = const [],
   });
 
-  factory Meta.fromJson(
-    Map<String, dynamic> j, {
-    String sourceName = '',
-  }) {
+  factory Meta.fromJson(Map<String, dynamic> j, {String sourceName = ''}) {
     final rawId = (j['id'] ?? '').toString();
     final rawYear = (j['releaseInfo'] ?? j['year'] ?? '').toString();
     final genresRaw = j['genres'];
@@ -1038,11 +1035,11 @@ class CatalogEngine {
     String? cinemetaBaseUrl,
   }) : _clock = clock ?? DateTime.now,
        _client = client ?? http.Client(),
-       _cinemetaBaseUrl =
-           (cinemetaBaseUrl ?? _cinemeta).replaceFirst(RegExp(r'/$'), ''),
-       sourceHealth = CatalogSourceHealthRegistry(
-         clock: clock ?? DateTime.now,
-       );
+       _cinemetaBaseUrl = (cinemetaBaseUrl ?? _cinemeta).replaceFirst(
+         RegExp(r'/$'),
+         '',
+       ),
+       sourceHealth = CatalogSourceHealthRegistry(clock: clock ?? DateTime.now);
 
   final http.Client _client;
   final DateTime Function() _clock;
@@ -1050,10 +1047,10 @@ class CatalogEngine {
   final CatalogSourceHealthRegistry sourceHealth;
 
   String _catalogSourceKey(String sourceName, Uri? uri) {
-    final label = sourceName
-        .trim()
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), '-');
+    final label = sourceName.trim().toLowerCase().replaceAll(
+      RegExp(r'[^a-z0-9]+'),
+      '-',
+    );
     final safeLabel = label.length > 40 ? label.substring(0, 40) : label;
     final host = uri?.host.toLowerCase();
     return (safeLabel.isEmpty ? 'catalogue' : safeLabel) +
@@ -1089,12 +1086,14 @@ class CatalogEngine {
       description: richer(current.description, incoming.description),
       year: current.year.isNotEmpty ? current.year : incoming.year,
       rating: current.rating.isNotEmpty ? current.rating : incoming.rating,
-      genres: <String>{...current.genres, ...incoming.genres}.toList(
-        growable: false,
-      ),
+      genres: <String>{
+        ...current.genres,
+        ...incoming.genres,
+      }.toList(growable: false),
       sourceNames: mergedSources,
     );
   }
+
   static const Duration _manifestCacheTtl = Duration(minutes: 15);
   static const Duration _manifestStaleLimit = Duration(days: 7);
   final Map<String, _CachedAddonManifest> _manifestCache =
@@ -1195,14 +1194,12 @@ class CatalogEngine {
           continue;
         }
         sourceHealth.recordSuccess(sourceId, now: _clock());
-        final items = rawMetas
-            .whereType<Map>()
-            .map(
-              (item) => Meta.fromJson(
-                Map<String, dynamic>.from(item),
-                sourceName: sourceName,
-              ),
-            );
+        final items = rawMetas.whereType<Map>().map(
+          (item) => Meta.fromJson(
+            Map<String, dynamic>.from(item),
+            sourceName: sourceName,
+          ),
+        );
         final merged = mergeCatalogResults<Meta>(
           items,
           identityKeys: (item) => catalogIdentityKeys(
@@ -1299,7 +1296,8 @@ class CatalogEngine {
     // good manifest when it remains inside the seven-day stale window.
     final catalogLists = await runCatalogTasksBounded(
       configuredAddons.map(
-        (addon) => () => fetchAddonCatalogs(addon),
+        (addon) =>
+            () => fetchAddonCatalogs(addon),
       ),
     );
 
@@ -1371,6 +1369,7 @@ class CatalogEngine {
       merge: _mergeMeta,
     );
   }
+
   Future<List<Map<String, dynamic>>> fetchEpisodes(String id) async {
     try {
       final r = await _client
@@ -7036,8 +7035,11 @@ class _SearchModalState extends State<SearchModal> {
                               ' · ' +
                               (sourceCount == 0
                                   ? 'Source unknown'
-                                  : sourceCount.toString() + ' catalogue source(s)') +
-                              (sourceSummary.isEmpty ? '' : ' · ' + sourceSummary) +
+                                  : sourceCount.toString() +
+                                        ' catalogue source(s)') +
+                              (sourceSummary.isEmpty
+                                  ? ''
+                                  : ' · ' + sourceSummary) +
                               ' · metadata only';
                           return ListTile(
                             title: Text(
@@ -7059,7 +7061,7 @@ class _SearchModalState extends State<SearchModal> {
                             },
                           );
                         },
-                      )
+                      ),
               ),
             ],
           ),
