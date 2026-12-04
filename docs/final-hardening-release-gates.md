@@ -29,7 +29,8 @@ This document records the current consolidated repair stack. It does not declare
 - Authorized provider-issued DRM licence configuration for Media3 is not implemented. Protected/encrypted feeds remain unplayable; the app does not bypass DRM.
 - The app does not have a reliable authoritative regional-rights database or complete region-specific VOD availability mapping. A country label or successful HTTP probe is not proof of territorial rights.
 - The full Official-free / Community-unverified / Paid-pending / Playable-with-entitlement / App-link / Region-limited / Offline taxonomy is only partially populated from current evidence. It must not invent a broadcaster entitlement or an official deep link.
-- India/global VOD catalogue discovery exists, but real-feed coverage, provider-country rights and official provider app/site fallbacks still require acceptance work.
+- Universal VOD search fans out across Cinemeta and enabled manifest-configured addons, with bounded parallel requests, per-source cooldown/retry, cross-source deduplication and source attribution. This is metadata discovery only; it does not establish a playable stream, subscription entitlement, copyright, territorial rights or complete worldwide coverage.
+- Real-feed coverage, provider-country rights and official provider app/site fallbacks still require acceptance work.
 - The physical Android phone and Android TV acceptance tests have not been run by CI. Emulator integration cannot replace real-device acceptance.
 
 ## Mandatory release gates

@@ -23,7 +23,8 @@ The GitHub Actions workflow additionally verifies the exact checked-out source S
 ## App capabilities
 
 - **Navigation:** Home, Theaters, Anime, Mood, Live TV, OTT Hubs, and Addons.
-- **VOD discovery:** Stremio-compatible addon manifests drive catalogs and search only when the manifest explicitly declares those resources/capabilities. Catalog metadata is not a playable stream. A title is playable only when a configured provider separately returns a usable media resource.
+- **Universal VOD discovery:** Search fans out to Cinemeta and up to 64 enabled Stremio-compatible addons, querying only manifest-declared catalog/search capabilities. Requests use bounded concurrency, per-source exponential cooldown/retry and stale-manifest fallback. Results are deduplicated across source IDs and normalized title/year, with richer metadata merged and source names shown. Per-search bounds are 128 provider catalogue/type requests, 8 concurrent requests and 400 results. This improves coverage but cannot guarantee that every title exists in a connected catalogue.
+- **Playback separation:** Catalog metadata is never treated as a playable stream. A title is playable only when a configured provider separately returns a valid, permitted media resource.
 - **India and global shelves:** India-specific catalogs are shown only when a configured source declares them. Global shelves are labelled Global; an empty/offline feed remains empty and shows retry/configuration guidance instead of fabricated titles.
 - **Playback:** Direct HTTP(S) media can use the in-app player. Android includes an embedded libtorrent bridge that exposes verified torrent pieces through a local HTTP byte-range endpoint for Media3 playback. A successful torrent metadata lookup or HTTP range response alone is not accepted as sustained playback; playback-clock, seek, cleanup, and lifecycle checks remain required.
 - **Live TV:** M3U/M3U8 URL and file imports, playlist parsing, country/category/language enrichment, search/filtering, health checks, and declared XMLTV Now/Next data are supported. Public feed entries remain candidates until their provenance and live reachability are checked.
@@ -57,3 +58,4 @@ These are release gates, not reasons to insert mock titles, dummy streams, share
 
 - [Final hardening and release acceptance](docs/final-hardening-release-gates.md)
 - [Private playback diagnostics upload configuration](docs/private-playback-diagnostics-upload.md)
+- [Universal content discovery engine](docs/universal-content-discovery.md)

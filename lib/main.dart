@@ -18,6 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'player_screen.dart';
 import 'src/platform/tv_tab_back_stack.dart';
 import 'src/catalog/india_catalog_policy.dart';
+import 'src/catalog/discovery_policy.dart';
 import 'src/iptv/playlist_security.dart';
 import 'src/iptv/xmltv_epg.dart';
 import 'src/iptv/provider_entitlement.dart';
@@ -602,6 +603,7 @@ class Meta {
   final String year;
   final String rating;
   final List<String> genres;
+  final List<String> sourceNames;
 
   Meta({
     required this.id,
@@ -613,12 +615,17 @@ class Meta {
     this.year = '',
     this.rating = '',
     this.genres = const [],
+    this.sourceNames = const [],
   });
 
-  factory Meta.fromJson(Map<String, dynamic> j) {
+  factory Meta.fromJson(
+    Map<String, dynamic> j, {
+    String sourceName = '',
+  }) {
     final rawId = (j['id'] ?? '').toString();
     final rawYear = (j['releaseInfo'] ?? j['year'] ?? '').toString();
     final genresRaw = j['genres'];
+    final source = sourceName.trim();
     return Meta(
       id: rawId,
       name: (j['name'] ?? 'Untitled').toString(),
@@ -631,6 +638,7 @@ class Meta {
       genres: genresRaw is List
           ? genresRaw.map((e) => e.toString()).toList()
           : const [],
+      sourceNames: source.isEmpty ? const <String>[] : <String>[source],
     );
   }
 }
@@ -1024,10 +1032,69 @@ class _CachedAddonManifest {
 }
 
 class CatalogEngine {
-  CatalogEngine({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  CatalogEngine({
+    DateTime Function()? clock,
+    http.Client? client,
+    String? cinemetaBaseUrl,
+  }) : _clock = clock ?? DateTime.now,
+       _client = client ?? http.Client(),
+       _cinemetaBaseUrl =
+           (cinemetaBaseUrl ?? _cinemeta).replaceFirst(RegExp(r'/$'), ''),
+       sourceHealth = CatalogSourceHealthRegistry(
+         clock: clock ?? DateTime.now,
+       );
 
-  final http.Client _client = http.Client();
+  final http.Client _client;
   final DateTime Function() _clock;
+  final String _cinemetaBaseUrl;
+  final CatalogSourceHealthRegistry sourceHealth;
+
+  String _catalogSourceKey(String sourceName, Uri? uri) {
+    final label = sourceName
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-');
+    final safeLabel = label.length > 40 ? label.substring(0, 40) : label;
+    final host = uri?.host.toLowerCase();
+    return (safeLabel.isEmpty ? 'catalogue' : safeLabel) +
+        '@' +
+        (host == null || host.isEmpty ? 'unknown' : host);
+  }
+
+  Meta _mergeMeta(Meta current, Meta incoming) {
+    String richer(String first, String second) {
+      if (first.trim().isEmpty) return second;
+      if (second.trim().isEmpty) return first;
+      return first.length >= second.length ? first : second;
+    }
+
+    final currentIsImdb = RegExp(r'^tt[0-9]{7,}$').hasMatch(current.id);
+    final incomingIsImdb = RegExp(r'^tt[0-9]{7,}$').hasMatch(incoming.id);
+    final mergedSources = <String>{
+      ...current.sourceNames,
+      ...incoming.sourceNames,
+    }.take(12).toList(growable: false);
+    return Meta(
+      id: currentIsImdb
+          ? current.id
+          : incomingIsImdb
+          ? incoming.id
+          : richer(current.id, incoming.id),
+      name: richer(current.name, incoming.name),
+      type: current.type,
+      poster: current.poster.isNotEmpty ? current.poster : incoming.poster,
+      background: current.background.isNotEmpty
+          ? current.background
+          : incoming.background,
+      description: richer(current.description, incoming.description),
+      year: current.year.isNotEmpty ? current.year : incoming.year,
+      rating: current.rating.isNotEmpty ? current.rating : incoming.rating,
+      genres: <String>{...current.genres, ...incoming.genres}.toList(
+        growable: false,
+      ),
+      sourceNames: mergedSources,
+    );
+  }
   static const Duration _manifestCacheTtl = Duration(minutes: 15);
   static const Duration _manifestStaleLimit = Duration(days: 7);
   final Map<String, _CachedAddonManifest> _manifestCache =
@@ -1052,6 +1119,15 @@ class CatalogEngine {
     final inFlight = _manifestRequests[key];
     if (inFlight != null) return inFlight;
 
+    final sourceId = _catalogSourceKey(addon.name, Uri.tryParse(key));
+    if (!sourceHealth.shouldAttempt(sourceId, now: now)) {
+      if (cached != null &&
+          now.difference(cached.fetchedAt) < _manifestStaleLimit) {
+        return cached.manifest;
+      }
+      return null;
+    }
+
     late final Future<StremioAddonManifest?> request;
     request = () async {
       try {
@@ -1063,9 +1139,12 @@ class CatalogEngine {
             jsonDecode(response.body),
           );
           _manifestCache[key] = _CachedAddonManifest(parsed, _clock());
+          sourceHealth.recordSuccess(sourceId, now: _clock());
           return parsed;
         }
+        sourceHealth.recordFailure(sourceId, now: _clock());
       } catch (_) {
+        sourceHealth.recordFailure(sourceId, now: _clock());
         // A temporarily unavailable manifest may use its last known-good copy.
       }
       if (cached != null &&
@@ -1088,24 +1167,58 @@ class CatalogEngine {
     String primary,
     String? fallback, {
     String type = 'movie',
+    String sourceName = 'Catalogue',
   }) async {
-    for (final u in [primary, if (fallback != null) fallback]) {
+    for (final rawUrl in [primary, if (fallback != null) fallback]) {
+      final uri = Uri.tryParse(rawUrl.trim());
+      if (uri == null ||
+          !uri.hasScheme ||
+          !{'http', 'https'}.contains(uri.scheme.toLowerCase()) ||
+          uri.host.isEmpty) {
+        continue;
+      }
+      final sourceId = _catalogSourceKey(sourceName, uri);
+      if (!sourceHealth.shouldAttempt(sourceId, now: _clock())) continue;
+
       try {
-        final r = await _client
-            .get(Uri.parse(u))
-            .timeout(const Duration(seconds: 8));
-        if (r.statusCode == 200) {
-          final metas = (jsonDecode(r.body) as Map)['metas'];
-          if (metas is List && metas.isNotEmpty) {
-            return metas
-                .whereType<Map>()
-                .map((m) => Meta.fromJson(Map<String, dynamic>.from(m)))
-                .toList();
-          }
+        final response = await _client
+            .get(uri)
+            .timeout(CatalogDiscoveryLimits.requestTimeout);
+        if (response.statusCode != HttpStatus.ok) {
+          sourceHealth.recordFailure(sourceId, now: _clock());
+          continue;
         }
-      } catch (_) {}
+        final decoded = jsonDecode(response.body);
+        final rawMetas = decoded is Map ? decoded['metas'] : null;
+        if (rawMetas is! List) {
+          sourceHealth.recordFailure(sourceId, now: _clock());
+          continue;
+        }
+        sourceHealth.recordSuccess(sourceId, now: _clock());
+        final items = rawMetas
+            .whereType<Map>()
+            .map(
+              (item) => Meta.fromJson(
+                Map<String, dynamic>.from(item),
+                sourceName: sourceName,
+              ),
+            );
+        final merged = mergeCatalogResults<Meta>(
+          items,
+          identityKeys: (item) => catalogIdentityKeys(
+            type: item.type,
+            id: item.id,
+            name: item.name,
+            year: item.year,
+          ),
+          merge: _mergeMeta,
+        );
+        if (merged.isNotEmpty) return merged;
+      } catch (_) {
+        sourceHealth.recordFailure(sourceId, now: _clock());
+      }
     }
-    return [];
+    return <Meta>[];
   }
 
   /// Reads catalog IDs and media types from an addon's own Stremio manifest.
@@ -1161,7 +1274,12 @@ class CatalogEngine {
       type: type,
       id: catalog.id,
     );
-    return fetchRow(uri.toString(), null, type: type);
+    return fetchRow(
+      uri.toString(),
+      null,
+      type: type,
+      sourceName: catalog.addonName,
+    );
   }
 
   Future<List<Meta>> search(
@@ -1172,33 +1290,19 @@ class CatalogEngine {
     if (normalized.isEmpty) return <Meta>[];
 
     final encoded = Uri.encodeComponent(normalized);
-    final globalRequests = <Future<List<Meta>>>[];
-    for (final type in ['movie', 'series']) {
-      globalRequests.add(() async {
-        try {
-          final response = await _client
-              .get(
-                Uri.parse('$_cinemeta/catalog/$type/top/search=$encoded.json'),
-              )
-              .timeout(const Duration(seconds: 6));
-          if (response.statusCode != 200) return <Meta>[];
-          final metas = (jsonDecode(response.body) as Map)['metas'];
-          if (metas is! List) return <Meta>[];
-          return metas
-              .whereType<Map>()
-              .map((item) => Meta.fromJson(Map<String, dynamic>.from(item)))
-              .toList(growable: false);
-        } catch (_) {
-          return <Meta>[];
-        }
-      }());
-    }
+    final configuredAddons = addons
+        .take(CatalogDiscoveryLimits.maxConfiguredAddons)
+        .toList(growable: false);
 
-    // Search only provider catalogs that explicitly declare the Stremio
-    // "search" extra. Do not guess endpoints or query feeds that cannot search.
-    final catalogLists = await Future.wait(
-      addons.take(16).map(fetchAddonCatalogs),
+    // Manifest downloads are bounded. Every enabled configured addon within
+    // the safety ceiling is considered; offline sources use their last known-
+    // good manifest when it remains inside the seven-day stale window.
+    final catalogLists = await runCatalogTasksBounded(
+      configuredAddons.map(
+        (addon) => () => fetchAddonCatalogs(addon),
+      ),
     );
+
     final searchable = <AddonCatalog>[];
     final seenCatalogs = <String>{};
     for (final catalogs in catalogLists) {
@@ -1210,12 +1314,16 @@ class CatalogEngine {
       }
     }
 
-    final addonRequests = <Future<List<Meta>>>[];
+    // Only manifest-declared catalog/search capabilities are queried.
+    // Bounds protect Android TV and mobile devices from huge addon manifests.
+    final addonRequests = <Future<List<Meta>> Function()>[];
     for (final catalog in searchable) {
-      if (addonRequests.length >= 24) break;
       for (final type in ['movie', 'series']) {
-        if (addonRequests.length >= 24) break;
         if (!catalog.types.contains(type)) continue;
+        if (addonRequests.length >=
+            CatalogDiscoveryLimits.maxCatalogSearchRequests) {
+          break;
+        }
         addonRequests.add(() async {
           try {
             final uri = StremioAddonManifest.catalogSearchUri(
@@ -1224,36 +1332,49 @@ class CatalogEngine {
               id: catalog.id,
               query: normalized,
             );
-            return await fetchRow(
+            return fetchRow(
               uri.toString(),
               null,
               type: type,
-            ).timeout(const Duration(seconds: 9));
+              sourceName: catalog.addonName,
+            );
           } catch (_) {
             return <Meta>[];
           }
-        }());
+        });
+      }
+      if (addonRequests.length >=
+          CatalogDiscoveryLimits.maxCatalogSearchRequests) {
+        break;
       }
     }
 
-    final global = await Future.wait(globalRequests);
-    final provider = await Future.wait(addonRequests);
-    final merged = <Meta>[];
-    final seenMeta = <String>{};
-    for (final item in [
-      ...global.expand((items) => items),
-      ...provider.expand((items) => items),
-    ]) {
-      final key = '${item.type}|${item.id}';
-      if (item.id.isNotEmpty && seenMeta.add(key)) merged.add(item);
-    }
-    return merged;
+    final requests = <Future<List<Meta>> Function()>[
+      for (final type in ['movie', 'series'])
+        () => fetchRow(
+          '$_cinemetaBaseUrl/catalog/$type/top/search=$encoded.json',
+          null,
+          type: type,
+          sourceName: 'Cinemeta',
+        ),
+      ...addonRequests,
+    ];
+    final groups = await runCatalogTasksBounded(requests);
+    return mergeCatalogResults<Meta>(
+      groups.expand((items) => items),
+      identityKeys: (item) => catalogIdentityKeys(
+        type: item.type,
+        id: item.id,
+        name: item.name,
+        year: item.year,
+      ),
+      merge: _mergeMeta,
+    );
   }
-
   Future<List<Map<String, dynamic>>> fetchEpisodes(String id) async {
     try {
       final r = await _client
-          .get(Uri.parse('$_cinemeta/meta/series/$id.json'))
+          .get(Uri.parse('$_cinemetaBaseUrl/meta/series/$id.json'))
           .timeout(const Duration(seconds: 6));
       if (r.statusCode == 200) {
         final videos = (jsonDecode(r.body) as Map)['meta']?['videos'];
@@ -6903,24 +7024,42 @@ class _SearchModalState extends State<SearchModal> {
                       )
                     : ListView.builder(
                         itemCount: _results.length,
-                        itemBuilder: (_, i) => ListTile(
-                          title: Text(
-                            _results[i].name,
-                            style: const TextStyle(
-                              color: _textPri,
-                              fontWeight: FontWeight.bold,
+                        itemBuilder: (_, i) {
+                          final result = _results[i];
+                          final sourceCount = result.sourceNames.length;
+                          final sourceSummary = result.sourceNames
+                              .take(3)
+                              .join(', ');
+                          final subtitle =
+                              result.type.toUpperCase() +
+                              (result.year.isEmpty ? '' : ' · ' + result.year) +
+                              ' · ' +
+                              (sourceCount == 0
+                                  ? 'Source unknown'
+                                  : sourceCount.toString() + ' catalogue source(s)') +
+                              (sourceSummary.isEmpty ? '' : ' · ' + sourceSummary) +
+                              ' · metadata only';
+                          return ListTile(
+                            title: Text(
+                              result.name,
+                              style: const TextStyle(
+                                color: _textPri,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
-                          ),
-                          subtitle: Text(
-                            '${_results[i].type.toUpperCase()} · ${_results[i].year}',
-                            style: const TextStyle(color: _muted),
-                          ),
-                          onTap: () {
-                            Navigator.pop(context);
-                            widget.onShowDetails(_results[i]);
-                          },
-                        ),
-                      ),
+                            subtitle: Text(
+                              subtitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: _muted),
+                            ),
+                            onTap: () {
+                              Navigator.pop(context);
+                              widget.onShowDetails(result);
+                            },
+                          );
+                        },
+                      )
               ),
             ],
           ),
