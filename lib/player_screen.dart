@@ -85,6 +85,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   bool get _isLive => widget.isLive;
 
+  String? _headerValue(String name) {
+    final target = name.toLowerCase();
+    for (final entry in widget.headers.entries) {
+      if (entry.key.toLowerCase() == target) return entry.value;
+    }
+    return null;
+  }
+
+  Future<void> _disposeVlcController(VlcPlayerController controller) async {
+    try {
+      if (controller.value.isInitialized) await controller.stop();
+    } catch (_) {
+      debugPrint('MovieBox VLC stop during dispose failed.');
+    } finally {
+      try {
+        await controller.dispose();
+      } catch (_) {
+        debugPrint('MovieBox VLC dispose failed.');
+      }
+    }
+  }
+
   void _startMedia3() {
     if (_disposed || !mounted) return;
     _media3Watchdog?.cancel();
@@ -237,14 +259,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
 
     try {
+      final userAgent = _headerValue('user-agent');
+      final referer = _headerValue('referer');
       final vlcOptions = VlcPlayerOptions(
         http: VlcHttpOptions(<String>[
           VlcHttpOptions.httpReconnect(true),
           VlcHttpOptions.httpForwardCookies(true),
-          if (widget.headers['User-Agent'] != null)
-            VlcHttpOptions.httpUserAgent(widget.headers['User-Agent']!),
-          if (widget.headers['Referer'] != null)
-            VlcHttpOptions.httpReferrer(widget.headers['Referer']!),
+          if (userAgent != null && userAgent.isNotEmpty)
+            VlcHttpOptions.httpUserAgent(userAgent),
+          if (referer != null && referer.isNotEmpty)
+            VlcHttpOptions.httpReferrer(referer),
         ]),
       );
 
@@ -304,12 +328,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
 
     if (value.hasError) {
-      setState(() {
-        _loading = false;
-        _error = value.errorDescription.isEmpty
-            ? 'VLC could not decode or open this stream.'
-            : value.errorDescription;
-      });
+      final nextError = value.errorDescription.isEmpty
+          ? 'VLC could not decode or open this stream.'
+          : value.errorDescription;
+      if (_loading || _error != nextError) {
+        setState(() {
+          _loading = false;
+          _error = nextError;
+        });
+      }
     }
 
     if (value.isEnded && !_nextCalled && widget.onNext != null) {
@@ -475,22 +502,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final old = _vlc;
       _vlc = null;
       old?.removeListener(_onVlcChanged);
-      if (old != null) {
-        await old.stop();
-        await old.dispose();
-      }
+      if (old != null) await _disposeVlcController(old);
       _vlcInitStarted = false;
       _pendingPositionMs = 0;
       _startMedia3();
     } else {
       _vlcInitStarted = false;
+      if (_media3 == null) {
+        _startMedia3();
+        return;
+      }
+      _media3Watchdog?.cancel();
       if (mounted) {
         setState(() {
           _loading = true;
           _error = null;
         });
       }
-      await _media3?.retryDataSource();
+      _media3Watchdog = Timer(const Duration(seconds: 35), () {
+        if (mounted && !_disposed && !_usingVlc && _loading) {
+          unawaited(_switchToVlc('Media3 retry timed out'));
+        }
+      });
+      try {
+        await _media3?.retryDataSource();
+      } catch (_) {
+        unawaited(_switchToVlc('Media3 retry failed'));
+      }
     }
   }
 
@@ -781,14 +819,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _media3?.dispose(forceDispose: true);
 
     final vlc = _vlc;
+    _vlc = null;
     if (vlc != null) {
       vlc.removeListener(_onVlcChanged);
-      unawaited(vlc.stop());
-      unawaited(vlc.dispose());
+      unawaited(_disposeVlcController(vlc));
     }
 
     _focusNode.dispose();
-    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
     unawaited(SystemChrome.setPreferredOrientations(const <DeviceOrientation>[
       DeviceOrientation.portraitUp,
       DeviceOrientation.portraitDown,
