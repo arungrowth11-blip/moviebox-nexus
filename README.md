@@ -47,3 +47,5 @@ Do not merge or promote an APK until the exact candidate commit passes formattin
 ## Repository
 
 https://github.com/arungrowth11-blip/moviebox-nexus
+
+<!-- test-sync: GitHub branch and PR sync verification. -->
