@@ -343,17 +343,6 @@ jobs:
               raise SystemExit(f'Missing app Gradle Kotlin DSL file: {gradle_app}')
           gradle_text = gradle_app.read_text(encoding='utf-8')
           pick_first = 'pickFirsts += "lib/**/libc++_shared.so"'
-          if pick_first not in gradle_text:
-              gradle_text += (
-                  '\n\nandroid {\n'
-                  '    packaging {\n'
-                  '        jniLibs {\n'
-                  f'            {pick_first}\n'
-                  '        }\n'
-                  '    }\n'
-                  '}\n'
-              )
-              gradle_app.write_text(gradle_text, encoding='utf-8')
 
           # AndroidX WorkManager creates its Room database through reflection during
           # AndroidX Startup. R8 full mode can strip the generated no-arg constructor,
@@ -370,18 +359,26 @@ jobs:
           if 'androidx.work.impl.WorkDatabase_Impl' not in existing_rules:
               proguard.write_text(existing_rules.rstrip() + '\n' + required_rules.lstrip(), encoding='utf-8')
 
-          # Attach the custom rules to the RELEASE variant; merely creating the file
-          # does not make Gradle/R8 consume it.
+          extra_android_blocks = []
+          if pick_first not in gradle_text:
+              extra_android_blocks.append(
+                  '    packaging {\n'
+                  '        jniLibs {\n'
+                  f'            {pick_first}\n'
+                  '        }\n'
+                  '    }'
+              )
           if '"proguard-rules.pro"' not in gradle_text:
-              gradle_app.write_text(
-                  gradle_text.rstrip() +
-                  '\n\nandroid {\n'
+              extra_android_blocks.append(
                   '    buildTypes {\n'
                   '        release {\n'
                   '            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")\n'
                   '        }\n'
-                  '    }\n'
-                  '}\n',
+                  '    }'
+              )
+          if extra_android_blocks:
+              gradle_app.write_text(
+                  gradle_text.rstrip() + '\n\nandroid {\n' + '\n'.join(extra_android_blocks) + '\n}\n',
                   encoding='utf-8',
               )
 
