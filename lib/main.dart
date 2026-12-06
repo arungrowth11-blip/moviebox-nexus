@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +25,12 @@ const _textPri = Color(0xFFFFFFFF);
 const _cinemeta = 'https://v3-cinemeta.strem.io';
 const _streamingCatalogs = 'https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club';
 
+final RegExp _reM3uLineSplit = RegExp(r'\r?\n');
+final RegExp _reTvgLogo = RegExp(r'tvg-logo="([^"]*)"');
+final RegExp _reGroupTitle = RegExp(r'group-title="([^"]*)"');
+final RegExp _reTvgCountry = RegExp(r'tvg-country="([^"]*)"');
+final RegExp _reTvgLanguage = RegExp(r'tvg-language="([^"]*)"');
+
 
 /// Parses common M3U playlists, tolerating CRLF, BOM, blank lines and
 /// EXTVLCOPT/EXTGRP directives between EXTINF and the stream URL.
@@ -34,7 +41,7 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
   var group = '';
   var country = '';
   var language = '';
-  final lines = body.replaceFirst('\uFEFF', '').split(RegExp(r'\r?\n'));
+  final lines = body.replaceFirst('\uFEFF', '').split(_reM3uLineSplit);
   for (final raw in lines) {
     final line = raw.trim();
     if (line.isEmpty) continue;
@@ -43,10 +50,10 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
       name = comma >= 0 && comma + 1 < line.length
           ? line.substring(comma + 1).trim()
           : '';
-      logo = RegExp(r'tvg-logo="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      group = RegExp(r'group-title="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      country = RegExp(r'tvg-country="([^"]*)"').firstMatch(line)?.group(1) ?? '';
-      language = RegExp(r'tvg-language="([^"]*)"').firstMatch(line)?.group(1) ?? '';
+      logo = _reTvgLogo.firstMatch(line)?.group(1) ?? '';
+      group = _reGroupTitle.firstMatch(line)?.group(1) ?? '';
+      country = _reTvgCountry.firstMatch(line)?.group(1) ?? '';
+      language = _reTvgLanguage.firstMatch(line)?.group(1) ?? '';
       continue;
     }
     if (line.startsWith('#')) continue;
@@ -77,6 +84,65 @@ List<Map<String, String>> parseM3uPlaylist(String body) {
     language = '';
   }
   return channels;
+}
+
+List<Map<String, String>> _parseAndDedupeM3u(String body) {
+  final parsed = parseM3uPlaylist(body);
+  final unique = <String, Map<String, String>>{};
+  for (final channel in parsed) {
+    final url = channel['url'] ?? '';
+    if (url.isNotEmpty) unique.putIfAbsent(url, () => channel);
+  }
+  return unique.values.toList();
+}
+
+bool _isHttpUrl(String value) {
+  final uri = Uri.tryParse(value.trim());
+  return uri != null && uri.hasScheme &&
+      (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
+}
+
+bool _isSafeResumeUrl(String value) {
+  if (!_isHttpUrl(value)) return false;
+  final uri = Uri.parse(value.trim());
+  if (uri.userInfo.isNotEmpty) return false;
+  final sensitiveKey = RegExp(
+    r'(token|auth|secret|password|passwd|credential|session|signature|^sig$|hmac|api.?key|license|licence|drm|subscription|username|^user$|^pass$)',
+    caseSensitive: false,
+  );
+  if (uri.queryParameters.keys.any((key) => sensitiveKey.hasMatch(key))) return false;
+  if (uri.fragment.contains('=')) {
+    try {
+      if (Uri.splitQueryString(uri.fragment).keys.any((key) => sensitiveKey.hasMatch(key))) return false;
+    } catch (_) {
+      return false;
+    }
+  }
+  final segments = uri.pathSegments.map((part) => part.toLowerCase()).toList();
+  if (segments.any((part) {
+    final plain = part.replaceFirst(RegExp(r'\.[a-z0-9]+$'), '');
+    return RegExp(r'^[a-z0-9_-]{32,}$').hasMatch(plain);
+  })) return false;
+  for (final route in const ['live', 'movie', 'series']) {
+    final index = segments.indexOf(route);
+    if (index >= 0 && index + 2 < segments.length) return false;
+  }
+  return true;
+}
+
+// Only non-secret User-Agent may persist. Authorization/Cookie/Referer/DRM
+// and provider credentials remain in process memory only.
+Map<String, String> _safeResumeHeaders(Map<String, String> headers) {
+  final safe = <String, String>{};
+  for (final entry in headers.entries) {
+    if (entry.key.toLowerCase() != 'user-agent') continue;
+    final value = entry.value.trim();
+    if (value.isEmpty || value.length > 512 ||
+        value.contains('\r') || value.contains('\n') ||
+        RegExp(r'(token|bearer|authorization|password|secret)', caseSensitive: false).hasMatch(value)) continue;
+    safe['User-Agent'] = value;
+  }
+  return safe;
 }
 
 class Meta {
@@ -258,6 +324,9 @@ class AddonManager {
     await prefs.setStringList('managed_addons', retained.map((a) => jsonEncode(a.toJson())).toList());
     return retained;
   }
+
+  Future<http.Response> fetchManifest(Uri uri) =>
+      _client.get(uri).timeout(const Duration(seconds: 12));
 
   void close() => _client.close();
 }
@@ -468,7 +537,7 @@ class CatalogEngine {
         final cacheTime = await cacheFile.lastModified();
         if (!forceRefresh && cachedBody.isNotEmpty &&
             DateTime.now().difference(cacheTime) < const Duration(hours: 12)) {
-          return _uniqueLiveChannels(parseM3uPlaylist(cachedBody));
+          return compute(_parseAndDedupeM3u, cachedBody);
         }
       }
     } catch (_) {}
@@ -483,31 +552,21 @@ class CatalogEngine {
           headers: const {'User-Agent': 'MovieBoxNexus/1.0', 'Accept': '*/*'})
           .timeout(const Duration(seconds: 35));
         if (response.statusCode != 200 || response.body.isEmpty) continue;
-        final parsed = parseM3uPlaylist(response.body);
+        final parsed = await compute(_parseAndDedupeM3u, response.body);
         if (parsed.isEmpty) continue;
         try {
           await cacheFile.parent.create(recursive: true);
           await cacheFile.writeAsString(response.body, flush: true);
         } catch (_) {}
-        return _uniqueLiveChannels(parsed);
+        return parsed;
       } catch (_) {}
     }
     if (cachedBody != null && cachedBody.isNotEmpty) {
-      return _uniqueLiveChannels(parseM3uPlaylist(cachedBody));
+      return compute(_parseAndDedupeM3u, cachedBody);
     }
     return <Map<String, String>>[];
   }
-
-  List<Map<String, String>> _uniqueLiveChannels(List<Map<String, String>> channels) {
-    final unique = <String, Map<String, String>>{};
-    for (final channel in channels) {
-      final url = channel['url'] ?? '';
-      if (url.isNotEmpty) unique.putIfAbsent(url, () => channel);
-    }
-    return unique.values.toList();
-  }
 }
-
 class CatalogRowSpec {
   final String title;
   final String primaryUrl;
@@ -578,6 +637,8 @@ class _RootShellState extends State<RootShell> {
   final watchedEpisodes = <String>{};
   final resumeMs = <String, int>{};
   final resumeTitles = <String, String>{};
+  final resumeUrls = <String, String>{};
+  final resumeHeaders = <String, Map<String, String>>{};
   
   int tab = 0;
   bool tui = false;
@@ -609,7 +670,28 @@ class _RootShellState extends State<RootShell> {
         }
         final titles = jsonDecode(p.getString('resume_titles') ?? '{}');
         if (titles is Map) {
-          titles.forEach((k, v) => resumeTitles[k.toString()] = v.toString());
+          titles.forEach((k, v) {
+            final key = k.toString();
+            if (!_isHttpUrl(key) || _isSafeResumeUrl(key)) resumeTitles[key] = v.toString();
+          });
+        }
+        final urls = jsonDecode(p.getString('resume_urls') ?? '{}');
+        if (urls is Map) {
+          urls.forEach((k, v) {
+            final value = v.toString();
+            if (_isSafeResumeUrl(value)) resumeUrls[k.toString()] = value;
+          });
+        }
+        final rawHeaders = jsonDecode(p.getString('resume_headers') ?? '{}');
+        if (rawHeaders is Map) {
+          rawHeaders.forEach((k, v) {
+            if (v is Map) {
+              final safeHeaders = _safeResumeHeaders(
+                v.map((hk, hv) => MapEntry(hk.toString(), hv.toString())),
+              );
+              if (safeHeaders.isNotEmpty) resumeHeaders[k.toString()] = safeHeaders;
+            }
+          });
         }
       } catch (_) {
         // Ignore malformed local resume cache; the app remains usable.
@@ -631,8 +713,29 @@ class _RootShellState extends State<RootShell> {
     final p = await SharedPreferences.getInstance();
     await p.setStringList('watchlist', watchlist.toList());
     await p.setStringList('watched_eps', watchedEpisodes.toList());
-    await p.setString('resume_ms', jsonEncode(resumeMs));
-    await p.setString('resume_titles', jsonEncode(resumeTitles));
+    final safeResumeKeys = resumeMs.keys
+        .where((key) => !_isHttpUrl(key) || _isSafeResumeUrl(key))
+        .toSet();
+    final safeResumeMs = <String, int>{
+      for (final key in safeResumeKeys) key: resumeMs[key]!,
+    };
+    final safeResumeTitles = <String, String>{
+      for (final key in safeResumeKeys)
+        if (resumeTitles.containsKey(key)) key: resumeTitles[key]!,
+    };
+    final safeResumeUrls = <String, String>{
+      for (final entry in resumeUrls.entries)
+        if (_isSafeResumeUrl(entry.value)) entry.key: entry.value,
+    };
+    final safeResumeHeaders = <String, Map<String, String>>{
+      for (final entry in resumeHeaders.entries)
+        if (_safeResumeHeaders(entry.value).isNotEmpty)
+          entry.key: _safeResumeHeaders(entry.value),
+    };
+    await p.setString('resume_ms', jsonEncode(safeResumeMs));
+    await p.setString('resume_titles', jsonEncode(safeResumeTitles));
+    await p.setString('resume_urls', jsonEncode(safeResumeUrls));
+    await p.setString('resume_headers', jsonEncode(safeResumeHeaders));
     await p.setStringList('managed_addons', managedAddons.map((a) => jsonEncode(a.toJson())).toList());
   }
 
@@ -647,7 +750,7 @@ class _RootShellState extends State<RootShell> {
     if (uri == null || !uri.hasScheme || !{'http', 'https'}.contains(uri.scheme) || uri.host.isEmpty) {
       throw const FormatException('Valid HTTP/HTTPS manifest URL enter karein.');
     }
-    final response = await http.get(uri).timeout(const Duration(seconds: 12));
+    final response = await addonManager.fetchManifest(uri);
     if (response.statusCode != 200) {
       throw Exception('Manifest HTTP ${response.statusCode}');
     }
@@ -716,20 +819,27 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
       _server = server;
       String ip = '127.0.0.1';
       final nets = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: false);
+      String? fallbackIp;
+      outer:
       for (final n in nets) {
         for (final a in n.addresses) {
-          if (!a.isLoopback) {
+          if (a.isLoopback) continue;
+          fallbackIp ??= a.address;
+          if (a.address.startsWith('192.168.') || a.address.startsWith('10.')) {
             ip = a.address;
-            break;
+            break outer;
           }
         }
       }
-      
+      if (ip == '127.0.0.1' && fallbackIp != null) ip = fallbackIp;
+
+
       final random = Random.secure();
       _remoteToken = base64Url.encode(List<int>.generate(24, (_) => random.nextInt(256))).replaceAll('=', '');
       remoteUrl = 'http://$ip:8765/?token=$_remoteToken';
       if (mounted) setState(() {});
 
+      const maxRemoteBodyBytes = 16 * 1024;
       server.listen((req) async {
         try {
           final suppliedToken = req.uri.queryParameters['token'] ?? req.headers.value('x-moviebox-token') ?? '';
@@ -743,16 +853,29 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
             req.response.headers.contentType = ContentType.html;
             req.response.write(_remoteHtml.replaceAll('__TOKEN__', _remoteToken));
           } else if (req.method == 'POST' && req.uri.path == '/api/play') {
-            final body = await utf8.decoder.bind(req).join();
-            final decoded = jsonDecode(body);
-            final url = decoded is Map ? (decoded['url'] ?? '').toString().trim() : '';
-            final target = Uri.tryParse(url);
-            if (target == null || !target.hasScheme || !{'http', 'https'}.contains(target.scheme) || target.host.isEmpty) {
-              req.response.statusCode = HttpStatus.badRequest;
-              req.response.write('Valid HTTP(S) stream URL required');
+            final bytes = <int>[];
+            var tooLarge = false;
+            await for (final chunk in req) {
+              if (bytes.length + chunk.length > maxRemoteBodyBytes) {
+                tooLarge = true;
+                break;
+              }
+              bytes.addAll(chunk);
+            }
+            if (tooLarge) {
+              req.response.statusCode = HttpStatus.requestEntityTooLarge;
+              req.response.write('Payload too large');
             } else {
-              if (mounted) _pushPlayer('Phone Beam', url, url);
-              req.response.write('Playback request accepted');
+              final body = utf8.decode(bytes);
+              final decoded = jsonDecode(body);
+              final url = decoded is Map ? (decoded['url'] ?? '').toString().trim() : '';
+              if (!_isHttpUrl(url)) {
+                req.response.statusCode = HttpStatus.badRequest;
+                req.response.write('Valid HTTP(S) stream URL required');
+              } else {
+                if (mounted) _pushPlayer('Phone Beam', url, url);
+                req.response.write('Playback request accepted');
+              }
             }
           } else {
             req.response.statusCode = HttpStatus.notFound;
@@ -760,9 +883,11 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
           }
           await req.response.close();
         } catch (e) {
-          req.response.statusCode = HttpStatus.badRequest;
-          req.response.write('Invalid request: $e');
-          await req.response.close();
+          try {
+            req.response.statusCode = HttpStatus.badRequest;
+            req.response.write('Invalid request: $e');
+            await req.response.close();
+          } catch (_) {}
         }
       });
     } catch (_) {}
@@ -774,19 +899,43 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
     String key, {
     VoidCallback? onNext,
     Map<String, String>? headers,
+    bool? isLive,
   }) {
+    if (!_isHttpUrl(url)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Valid HTTP(S) stream URL is required for playback.')),
+        );
+      }
+      return;
+    }
+    final cleanHeaders = headers ?? const <String, String>{};
+    final live = isLive ?? false;
     Navigator.push(context, MaterialPageRoute(
       builder: (_) => PlayerScreen(
         title: title,
         url: url,
-        initialMs: resumeMs[key] ?? 0,
+        initialMs: live ? 0 : (resumeMs[key] ?? 0),
+        isLive: live,
         onSave: (ms) async {
-          resumeMs[key] = ms;
-          resumeTitles[key] = title;
+          if (live) return;
+          if (!_isHttpUrl(key) || _isSafeResumeUrl(key)) {
+            resumeMs[key] = ms;
+            resumeTitles[key] = title;
+          } else {
+            resumeMs.remove(key);
+            resumeTitles.remove(key);
+          }
+          if (_isSafeResumeUrl(url)) {
+            resumeUrls[key] = url;
+          } else {
+            resumeUrls.remove(key);
+          }
+          resumeHeaders[key] = Map<String, String>.from(cleanHeaders);
           await _save();
         },
         onNext: onNext,
-        headers: headers ?? const <String, String>{},
+        headers: cleanHeaders,
       ),
     ));
   }
@@ -813,7 +962,7 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
           setState(() => watchedEpisodes.add(id));
           await _save();
         },
-        onPlay: (title, url, key, {onNext, headers}) {
+        onPlay: (title, url, key, {onNext, headers, isLive}) {
           Navigator.pop(context);
           _pushPlayer(
             title,
@@ -821,6 +970,7 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
             key,
             onNext: onNext,
             headers: headers ?? const <String, String>{},
+            isLive: isLive,
           );
         },
       ),
@@ -925,32 +1075,41 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
     switch (tab) {
       case 0:
         return HomeScreen(
+          key: const ValueKey('tab_home'),
           engine: engine,
           addons: managedAddons,
           watchlist: watchlist,
           resumeMs: resumeMs,
           resumeTitles: resumeTitles,
+          resumeUrls: resumeUrls,
+          resumeHeaders: resumeHeaders,
           onPlay: _pushPlayer,
           onDetails: _openDetails,
         );
       case 1:
         return HomeScreen(
+          key: const ValueKey('tab_theaters'),
           engine: engine,
           addons: managedAddons,
           watchlist: watchlist,
           resumeMs: resumeMs,
           resumeTitles: resumeTitles,
+          resumeUrls: resumeUrls,
+          resumeHeaders: resumeHeaders,
           onPlay: _pushPlayer,
           onDetails: _openDetails,
           onlyTheaters: true,
         );
       case 2:
         return HomeScreen(
+          key: const ValueKey('tab_anime'),
           engine: engine,
           addons: managedAddons,
           watchlist: watchlist,
           resumeMs: resumeMs,
           resumeTitles: resumeTitles,
+          resumeUrls: resumeUrls,
+          resumeHeaders: resumeHeaders,
           onPlay: _pushPlayer,
           onDetails: _openDetails,
           onlyAnime: true,
@@ -975,12 +1134,15 @@ class HomeScreen extends StatefulWidget {
   final Set<String> watchlist;
   final Map<String, int> resumeMs;
   final Map<String, String> resumeTitles;
+  final Map<String, String> resumeUrls;
+  final Map<String, Map<String, String>> resumeHeaders;
   final void Function(
     String,
     String,
     String, {
     VoidCallback? onNext,
     Map<String, String>? headers,
+    bool? isLive,
   }) onPlay;
   final void Function(Meta) onDetails;
   final bool onlyTheaters;
@@ -993,6 +1155,8 @@ class HomeScreen extends StatefulWidget {
     required this.watchlist,
     required this.resumeMs,
     required this.resumeTitles,
+    this.resumeUrls = const <String, String>{},
+    this.resumeHeaders = const <String, Map<String, String>>{},
     required this.onPlay,
     required this.onDetails,
     this.onlyTheaters = false,
@@ -1010,6 +1174,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? heroDebounce;
   int? activeBrandIndex;
   bool indiaLoading = true;
+  bool popularSeriesLoading = true;
+  int _loadGeneration = 0;
 
   int get year => DateTime.now().year;
 
@@ -1017,6 +1183,17 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadAll();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onlyTheaters != widget.onlyTheaters ||
+        oldWidget.onlyAnime != widget.onlyAnime) {
+      activeBrandIndex = null;
+      hero = null;
+      _loadAll();
+    }
   }
 
   @override
@@ -1125,57 +1302,55 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadAll() async {
+    final generation = ++_loadGeneration;
     setState(() {
       rows.clear();
       loadingRows.clear();
     });
-    
     if (!widget.onlyTheaters && !widget.onlyAnime) {
-      _loadIndia();
+      unawaited(_loadIndia(generation));
     }
-    
     for (final spec in _buildSpecs()) {
-      _loadRow(spec);
+      unawaited(_loadRow(spec, generation));
     }
   }
 
-  Future<void> _loadIndia() async {
-    setState(() => indiaLoading = true);
-    
+  Future<void> _loadIndia(int generation) async {
+    setState(() {
+      indiaLoading = true;
+      popularSeriesLoading = true;
+    });
     final items = await widget.engine.fetchRow(
       '$_cinemeta/catalog/movie/top.json',
       '$_cinemeta/catalog/movie/imdbRating.json',
     );
-    
-    if (!mounted) return;
+    if (!mounted || generation != _loadGeneration) return;
     setState(() {
       rows['Popular Movies'] = items;
       indiaLoading = false;
-      if (hero == null && items.isNotEmpty) {
-        hero = items.first;
-      }
+      if (hero == null && items.isNotEmpty) hero = items.first;
     });
     final series = await widget.engine.fetchRow(
       '$_cinemeta/catalog/series/top.json',
       '$_cinemeta/catalog/series/imdbRating.json',
       type: 'series',
     );
-    if (mounted) setState(() => rows['Popular Series'] = series);
+    if (!mounted || generation != _loadGeneration) return;
+    setState(() {
+      rows['Popular Series'] = series;
+      popularSeriesLoading = false;
+    });
   }
 
-  Future<void> _loadRow(CatalogRowSpec spec) async {
+  Future<void> _loadRow(CatalogRowSpec spec, int generation) async {
     if (rows.containsKey(spec.title)) return;
-    
     setState(() => loadingRows.add(spec.title));
     final items = await widget.engine.fetchRow(spec.primaryUrl, spec.fallbackUrl, type: spec.type);
-    
-    if (!mounted) return;
+    if (!mounted || generation != _loadGeneration) return;
     setState(() {
       rows[spec.title] = items;
       loadingRows.remove(spec.title);
-      if (hero == null && items.isNotEmpty) {
-        hero = items.first;
-      }
+      if (hero == null && items.isNotEmpty) hero = items.first;
     });
   }
 
@@ -1223,7 +1398,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 items: rows['Popular Series'] ?? [],
                 accent: _cyan,
                 showRanks: false,
-                loading: indiaLoading,
+                loading: popularSeriesLoading,
               ),
             ),
           if (activeBrandIndex != null && !_brands[activeBrandIndex!].hasCatalog)
@@ -1417,7 +1592,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildContinueWatching() {
-    final items = widget.resumeMs.keys.toList();
+    final items = widget.resumeMs.keys.where((key) {
+      final resolvedUrl = widget.resumeUrls[key] ?? key;
+      return _isSafeResumeUrl(resolvedUrl);
+    }).toList();
+    if (items.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: Column(
@@ -1441,13 +1620,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 final key = items[i];
                 final title = widget.resumeTitles[key] ?? key;
                 final ms = widget.resumeMs[key] ?? 0;
-                
+                final streamUrl = widget.resumeUrls[key] ?? key;
+                final headers = widget.resumeHeaders[key];
+
                 return Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: SizedBox(
                     width: 240,
                     child: _Card(
-                      onTap: () => widget.onPlay(title, key, key),
+                      onTap: () => widget.onPlay(title, streamUrl, key, headers: headers),
                       child: Padding(
                         padding: const EdgeInsets.all(12),
                         child: Column(
@@ -1554,7 +1735,7 @@ class _HomeScreenState extends State<HomeScreen> {
     
     final best = streams.first;
     if (best.isDirect) {
-      widget.onPlay(m.name, best.url!, m.id);
+      widget.onPlay(m.name, best.url!, m.id, headers: best.headers);
     } else if (best.infoHash != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Best result torrent-only hai. Playback ke liye configured debrid/TorrServer resolver aur uska HTTP stream URL chahiye; Stremio/VLC ko raw magnet auto-send nahi kiya.'),
@@ -1579,6 +1760,7 @@ class LiveTvScreen extends StatefulWidget {
     String, {
     VoidCallback? onNext,
     Map<String, String>? headers,
+    bool? isLive,
   }) onPlay;
   const LiveTvScreen({super.key, required this.engine, required this.onPlay});
   @override
@@ -1587,11 +1769,13 @@ class LiveTvScreen extends StatefulWidget {
 
 class _LiveTvScreenState extends State<LiveTvScreen> {
   List<Map<String, String>> _channels = [];
+  List<Map<String, String>> _filtered = [];
   bool _loading = true;
   String _query = '';
   String? _error;
   final _search = TextEditingController();
   Timer? _autoRefreshTimer;
+  Timer? _searchDebounce;
 
   @override
   void initState() {
@@ -1605,8 +1789,34 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   @override
   void dispose() {
     _autoRefreshTimer?.cancel();
+    _searchDebounce?.cancel();
     _search.dispose();
     super.dispose();
+  }
+
+  void _applyFilter(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) {
+      _filtered = _channels;
+      return;
+    }
+    _filtered = _channels.where((c) {
+      return (c['name'] ?? '').toLowerCase().contains(q) ||
+          (c['group'] ?? '').toLowerCase().contains(q) ||
+          (c['country'] ?? '').toLowerCase().contains(q) ||
+          (c['language'] ?? '').toLowerCase().contains(q);
+    }).toList();
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted) return;
+      setState(() {
+        _query = value.trim();
+        _applyFilter(_query);
+      });
+    });
   }
 
   Future<void> _load({bool forceRefresh = false}) async {
@@ -1615,6 +1825,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     if (!mounted) return;
     setState(() {
       _channels = channels;
+      _applyFilter(_query);
       _loading = false;
       _error = channels.isEmpty
           ? 'Worldwide public playlist is unavailable. Showing the last saved playlist when possible.'
@@ -1624,13 +1835,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final filtered = _channels.where((c) {
-      final q = _query.toLowerCase();
-      return q.isEmpty || (c['name'] ?? '').toLowerCase().contains(q) ||
-          (c['group'] ?? '').toLowerCase().contains(q) ||
-          (c['country'] ?? '').toLowerCase().contains(q) ||
-          (c['language'] ?? '').toLowerCase().contains(q);
-    }).toList();
+    final filtered = _filtered;
     return Column(
       children: [
         Padding(
@@ -1638,13 +1843,20 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           child: Row(children: [
             Expanded(child: TextField(
               controller: _search,
-              onChanged: (v) => setState(() => _query = v.trim()),
+              onChanged: _onSearchChanged,
               style: const TextStyle(color: _textPri),
               decoration: InputDecoration(
                 hintText: 'Search live channels worldwide...',
                 prefixIcon: const Icon(Icons.search, color: _cyan),
                 suffixIcon: _query.isEmpty ? null : IconButton(
-                  onPressed: () { _search.clear(); setState(() => _query = ''); },
+                  onPressed: () {
+                    _searchDebounce?.cancel();
+                    _search.clear();
+                    setState(() {
+                      _query = '';
+                      _applyFilter('');
+                    });
+                  },
                   icon: const Icon(Icons.close),
                 ),
                 filled: true, fillColor: _panel,
@@ -1694,13 +1906,13 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                             padding: const EdgeInsets.only(bottom: 8),
                             child: _Card(child: ListTile(
                               leading: logo.isNotEmpty
-                                  ? Image.network(logo, width: 42, height: 42, fit: BoxFit.contain,
+                                  ? Image.network(logo, width: 42, height: 42, cacheWidth: 96, cacheHeight: 96, fit: BoxFit.contain,
                                       errorBuilder: (_, __, ___) => const Icon(Icons.live_tv, color: _red))
                                   : const Icon(Icons.live_tv, color: _red),
                               title: Text(c['name'] ?? 'Channel', style: const TextStyle(color: _textPri, fontWeight: FontWeight.bold)),
                               subtitle: Text([c['group'] ?? 'Other', if ((c['country'] ?? '').isNotEmpty) c['country']!, if ((c['language'] ?? '').isNotEmpty) c['language']!].join(' • '), style: const TextStyle(color: _cyan, fontSize: 11)),
                               trailing: const Icon(Icons.play_circle_fill, color: Colors.greenAccent),
-                              onTap: () => widget.onPlay(c['name'] ?? 'Live TV', c['url'] ?? '', c['url'] ?? ''),
+                              onTap: () => widget.onPlay(c['name'] ?? 'Live TV', c['url'] ?? '', c['url'] ?? '', isLive: true),
                             )),
                           );
                         },
@@ -1734,6 +1946,7 @@ class _HubScreenState extends State<HubScreen> {
   bool _loadingCatalogs = true;
   bool _loading = false;
   String? _message;
+  int _catalogGeneration = 0;
 
   @override
   void initState() {
@@ -1795,6 +2008,7 @@ class _HubScreenState extends State<HubScreen> {
   }
 
   Future<void> _openCatalog(AddonCatalog catalog) async {
+    final generation = ++_catalogGeneration;
     setState(() {
       _selected = catalog;
       _loading = true;
@@ -1819,7 +2033,7 @@ class _HubScreenState extends State<HubScreen> {
             )
           : Future.value(<Meta>[]),
     ]);
-    if (!mounted) return;
+    if (!mounted || generation != _catalogGeneration) return;
     setState(() {
       _movies = results[0];
       _series = results[1];
@@ -2078,8 +2292,10 @@ class _MoodScreenState extends State<MoodScreen> {
   List<Meta> _results = [];
   String _currentLabel = '';
   bool _loading = false;
+  int _loadGeneration = 0;
 
   Future<void> _load(String genre, String label) async {
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _currentLabel = label;
@@ -2091,7 +2307,7 @@ class _MoodScreenState extends State<MoodScreen> {
       '$_cinemeta/catalog/movie/imdbRating.json',
     );
     
-    if (!mounted) return;
+    if (!mounted || generation != _loadGeneration) return;
     setState(() {
       _results = items;
       _loading = false;
@@ -2213,6 +2429,7 @@ class DetailsSheet extends StatefulWidget {
     String, {
     VoidCallback? onNext,
     Map<String, String>? headers,
+    bool? isLive,
   }) onPlay;
 
   const DetailsSheet({
@@ -2239,6 +2456,7 @@ class _DetailsSheetState extends State<DetailsSheet> {
   List<StreamLink> _streams = [];
   bool _loadingStreams = false;
   bool _loadingMeta = false;
+  int _streamGeneration = 0;
 
   @override
   void initState() {
@@ -2287,14 +2505,13 @@ class _DetailsSheetState extends State<DetailsSheet> {
   }
 
   Future<void> _loadStreams(String id) async {
+    final generation = ++_streamGeneration;
     setState(() {
       _loadingStreams = true;
       _streams = [];
     });
-    
     final streams = await widget.engine.resolveStreams(widget.meta.type, id, widget.addons);
-    
-    if (!mounted) return;
+    if (!mounted || generation != _streamGeneration) return;
     setState(() {
       _streams = streams;
       _loadingStreams = false;
@@ -2325,7 +2542,10 @@ class _DetailsSheetState extends State<DetailsSheet> {
               _FButton(
                 label: isFav ? 'Saved' : '+ WL',
                 primary: isFav,
-                onTap: () => widget.onToggleWatchlist(widget.meta.id),
+                onTap: () async {
+                  await widget.onToggleWatchlist(widget.meta.id);
+                  if (mounted) setState(() {});
+                },
               ),
             ],
           ),
@@ -2364,7 +2584,10 @@ class _DetailsSheetState extends State<DetailsSheet> {
                 child: TextButton.icon(
                   onPressed: widget.watchedEpisodes.contains(_targetId)
                       ? null
-                      : () => widget.onMarkWatched(_targetId),
+                      : () async {
+                          await widget.onMarkWatched(_targetId);
+                          if (mounted) setState(() {});
+                        },
                   icon: const Icon(Icons.check_circle_outline),
                   label: const Text('Mark selected episode watched'),
                 ),
