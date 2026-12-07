@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Create and serve a deterministic local BitTorrent test torrent for Android CI.
 
-The Android emulator connects directly to this seeder through its host alias
-(10.0.2.2). No public tracker, DHT lookup, public swarm, or copyrighted media
+The Android emulator reaches this runner-host seeder through adb reverse at
+127.0.0.1. No public tracker, DHT lookup, public swarm, or copyrighted media
 is needed to verify metadata exchange and piece delivery.
 """
 from __future__ import annotations
@@ -72,8 +72,8 @@ def main() -> int:
     info = lt.torrent_info(lt.bdecode(torrent_bytes))
     info_hash = str(info.info_hash()).lower()
 
-    # Bind on all interfaces: the Android emulator reaches this host through
-    # 10.0.2.2. DHT and trackers are intentionally disabled for determinism.
+    # Bind on all interfaces; adb reverse forwards the emulator's 127.0.0.1 peer
+    # connection to this runner-host port. DHT and trackers stay disabled.
     session = lt.session({
         "listen_interfaces": f"0.0.0.0:{args.port}",
         "enable_dht": False,
