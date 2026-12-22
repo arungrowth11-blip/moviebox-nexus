@@ -9,6 +9,8 @@ dependencies:
   flutter:
     sdk: flutter
   http: ^1.6.0
+  # Read/delete-only migration bridge; new secret values use Android KeystoreSecretVault.
+  flutter_secure_storage: ^10.3.4
   path_provider: ^2.1.5
   shared_preferences: 2.3.2
   qr_flutter: 4.1.0
@@ -17,6 +19,8 @@ dependencies:
   url_launcher: 6.3.1
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
   flutter_lints: 4.0.0
 flutter:

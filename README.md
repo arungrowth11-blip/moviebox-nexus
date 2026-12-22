@@ -1,49 +1,43 @@
-# MovieBox Nexus
+# MovieBox Nexus OS
 
-Flutter application for Android phones and Android TV.
+Flutter Android TV + mobile starter assembled from the submitted DeepSeek source, with selected reliability fixes and a reproducible GitHub Actions workflow.
 
-## Current main-branch scope
+## Build
+1. Install Flutter stable and Android SDK.
+2. Run `flutter pub get`.
+3. Run `dart format lib test`.
+4. Run `flutter analyze`.
+5. Run `flutter test`.
+6. Run `flutter build apk --release`.
 
-- Seven retained app sections: Home, Theaters, Anime, Mood, Live TV, OTT Hubs and Addons.
-- Stremio-compatible addon manifest and stream discovery.
-- Direct HTTP(S) playback in the in-app player.
-- Media3/ExoPlayer primary playback with embedded LibVLC compatibility fallback.
-- Resume-position persistence, playback controls, and Live TV playlist parsing/search/refresh.
-- Torrent-only addon results are identified as requiring a compatible HTTP resolver on `main`; the newer embedded FrostWire engine remains in the active pull-request stack.
+GitHub Actions runs formatting, analysis, tests, and release APK packaging. A successful workflow is the acceptance gate; source inspection alone is not a build guarantee.
 
-## Development checks
+## Important runtime notes
+- The seven tabs are retained: Home, Theaters, Anime, Mood, Live TV, OTT Hubs, Addons.
+- Addons are Stremio-compatible manifest/stream endpoints. Temporarily offline addons are retained instead of silently deleted.
+- Torrent hashes are handed to an installed external torrent-capable app. This project does not bundle TorrServer; do not assume a local TorrServer exists.
+- IPTV sources may be HTTP; Android cleartext traffic is enabled for compatibility. Prefer trusted HTTPS playlists and addon URLs.
+- Stream availability and codec support depend on third-party providers and the Android device.
 
-Run from the repository root with the Flutter SDK version required by `pubspec.yaml`:
 
-```sh
-flutter pub get
-dart format --set-exit-if-changed lib test
-flutter analyze
-flutter test
-flutter build apk --release
-```
+## Functional revision (November 2026)
 
-GitHub Actions also builds and verifies release APK artifacts. A successful build proves packaging and the checks actually run by that workflow; it does not prove playback reliability across every provider, codec, device or network.
+- Live TV uses multiple public India/Hindi M3U playlist mirrors, a tolerant parser, search, retry and refresh.
+- OTT Hubs now opens provider-specific movie and series catalogs for the five IDs actually declared by the connected Streaming Catalogs manifest (Netflix, Prime Video, Disney+, HBO Max, Apple TV+). SonyLIV, ZEE5 and JioCinema remain visible but are clearly marked as requiring their own catalog addon; generic fallback titles are not mislabeled as provider originals.
+- Popular Movies and Popular Series are labeled honestly rather than presenting a global fallback as an India-specific Top 10.
+- Direct HTTP(S) streams can play in the built-in player or be sent explicitly to VLC. Raw torrent/magnet results are not sent to Stremio/VLC because they require a debrid/TorrServer resolver to produce a playable HTTP stream.
+- Addon stream requests are parallelized with per-addon timeouts and deduplication. Comet is offered as an optional configure-first source; its generated manifest can be added by the user.
 
-## Playback and content limitations
 
-- Stream availability, HTTP headers, codecs, bandwidth and device decoders affect playback.
-- Commercial DRM content requires the provider's authorized license/session and device certification.
-- Torrent playback requires reachable peers and lawful access to the content. A torrent hash is not itself a playable HTTP media URL.
-- Public IPTV playlists can become unavailable, geo-blocked or change without notice. Prefer trusted HTTPS sources.
+## India and worldwide catalogue behavior
 
-## Active integration path
+- Home reads Indian movie and series shelves from catalogues declared by configured Stremio-compatible addon manifests, including the seeded IndiaStreams manifest. Empty or offline catalogues remain empty and show retry/configuration guidance; no sample titles or stream URLs are inserted.
+- OTT Hubs discovers provider catalogues from configured addon manifests. A catalogue feed supplies metadata only unless a separate addon/provider declares playable stream resources.
+- The optional Indian Cinema community catalogue supports multiple Indian languages and requires the user's own TMDB credential during its external configuration flow. Its generated manifest must be installed by the user in Addons.
+- Global popular rows and genre rails are explicitly labelled Global and are not presented as India-specific rankings.
+- Historical Indian restricted-service names are shown only in an informational register. They are not installed as addons or offered as stream/playback routes. The February 2026 group is marked as press-reported rather than an official published MIB list.
 
-The implementation is deliberately kept to one dependency chain:
 
-1. PR #8 — FrostWire embedded torrent engine and retained tabs (based on `main`).
-2. PR #9 — manifest-aware hybrid addon resolver (based on PR #8).
-3. PR #11 — player lifecycle, torrent streaming and cache reliability (based on PR #9). It now includes the HTTP half-close correction previously proposed in PR #10, plus the cache-lifecycle changes merged from PR #12.
-
-PR #10 is closed as superseded by the code and tests incorporated into PR #11. PR #12 is closed as merged into PR #11. PR #5 and PR #6 are closed as superseded by PR #8.
-
-Do not merge or promote an APK until the exact candidate commit passes formatting, analysis, tests, APK signature verification, emulator integration, and physical-device playback/seek/exit checks.
-
-## Repository
-
-https://github.com/arungrowth11-blip/moviebox-nexus
+- Universal Search queries global Cinemeta plus configured addon catalogues only when their manifests explicitly declare the Stremio search extra. Addons without search capability are not probed with guessed routes.
+- The Home OTT dock only displays built-in brands with a declared catalogue feed. Other configured providers appear through manifest-driven OTT Hubs/India shelves rather than empty provider placeholders.
+- Global series are also discoverable through genre-specific shelves; configured OTT/addon catalogues remain available in OTT Hubs.
