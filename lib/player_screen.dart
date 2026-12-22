@@ -9,6 +9,7 @@ import 'package:moviebox_nexus/src/diagnostics/github_diagnostics_uploader.dart'
 import 'package:moviebox_nexus/src/diagnostics/player_log_sanitizer.dart';
 import 'package:moviebox_nexus/src/platform/tv_remote_media_keys.dart';
 import 'package:moviebox_nexus/src/player/media3_startup_policy.dart';
+import 'package:moviebox_nexus/src/player/safe_media3_headers.dart';
 
 const Color _movieBoxRed = Color(0xFFE50914);
 const Color _movieBoxCyan = Color(0xFF20DDF2);
@@ -360,6 +361,28 @@ class _PlayerScreenState extends State<PlayerScreen>
   BetterPlayerVideoFormat? _formatHint() => mediaFormatHintForUrl(widget.url);
 
   bool get _isLive => widget.isLive;
+
+  String? _headerValue(String name) {
+    final target = name.toLowerCase();
+    for (final entry in widget.headers.entries) {
+      if (entry.key.toLowerCase() == target) return entry.value;
+    }
+    return null;
+  }
+
+  Future<void> _disposeVlcController(VlcPlayerController controller) async {
+    try {
+      if (controller.value.isInitialized) await controller.stop();
+    } catch (_) {
+      debugPrint('MovieBox VLC stop during dispose failed.');
+    } finally {
+      try {
+        await controller.dispose();
+      } catch (_) {
+        debugPrint('MovieBox VLC dispose failed.');
+      }
+    }
+  }
 
   bool get _canSwitchToVlc {
     final uri = Uri.tryParse(widget.url);
@@ -760,11 +783,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
     // This private marker configures only Media3's local torrent read timeout.
     // DataSourceUtils strips it before forwarding HTTP request headers.
-    final media3Headers = <String, String>{
-      ...widget.headers,
-      if (_isEmbeddedTorrent && !hasExplicitRangeHeader) 'Range': 'bytes=0-',
-      if (_isEmbeddedTorrent) 'X-MovieBox-Torrent-Stream': 'true',
-    };
+    final media3Headers = safeMedia3RequestHeaders(widget.headers);
+    if (_isEmbeddedTorrent && !hasExplicitRangeHeader) {
+      media3Headers['Range'] = 'bytes=0-';
+    }
+    if (_isEmbeddedTorrent) {
+      media3Headers['X-MovieBox-Torrent-Stream'] = 'true';
+    }
     final formatHint = _formatHint();
     _media3UsesAdaptiveTracks =
         formatHint == BetterPlayerVideoFormat.hls ||
@@ -1302,10 +1327,12 @@ class _PlayerScreenState extends State<PlayerScreen>
         http: VlcHttpOptions(<String>[
           VlcHttpOptions.httpReconnect(true),
           VlcHttpOptions.httpForwardCookies(true),
-          if (widget.headers['User-Agent'] != null)
-            VlcHttpOptions.httpUserAgent(widget.headers['User-Agent']!),
-          if (widget.headers['Referer'] != null)
-            VlcHttpOptions.httpReferrer(widget.headers['Referer']!),
+          if (_headerValue('user-agent') != null &&
+              _headerValue('user-agent')!.isNotEmpty)
+            VlcHttpOptions.httpUserAgent(_headerValue('user-agent')!),
+          if (_headerValue('referer') != null &&
+              _headerValue('referer')!.isNotEmpty)
+            VlcHttpOptions.httpReferrer(_headerValue('referer')!),
         ]),
       );
 
