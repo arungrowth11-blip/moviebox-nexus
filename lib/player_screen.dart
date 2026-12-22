@@ -370,20 +370,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     return null;
   }
 
-  Future<void> _disposeVlcController(VlcPlayerController controller) async {
-    try {
-      if (controller.value.isInitialized) await controller.stop();
-    } catch (_) {
-      debugPrint('MovieBox VLC stop during dispose failed.');
-    } finally {
-      try {
-        await controller.dispose();
-      } catch (_) {
-        debugPrint('MovieBox VLC dispose failed.');
-      }
-    }
-  }
-
   bool get _canSwitchToVlc {
     final uri = Uri.tryParse(widget.url);
     final supportedUri =
