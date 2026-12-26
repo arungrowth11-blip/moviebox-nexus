@@ -1819,6 +1819,26 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
+  void _seekRelativeSeconds(int delta) {
+    if (_isLive) return;
+    if (_usingVlc) {
+      unawaited(_seekVlc(delta));
+      return;
+    }
+    final controller = _media3;
+    final value = controller?.videoPlayerController?.value;
+    if (controller != null && value != null && value.initialized) {
+      final target = value.position + Duration(seconds: delta);
+      final duration = value.duration;
+      if (duration != null) {
+        final clamped = target < Duration.zero
+            ? Duration.zero
+            : (target > duration ? duration : target);
+        unawaited(controller.seekTo(clamped));
+      }
+    }
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
@@ -1827,15 +1847,37 @@ class _PlayerScreenState extends State<PlayerScreen>
         key == LogicalKeyboardKey.goBack ||
         key == LogicalKeyboardKey.browserBack ||
         key == LogicalKeyboardKey.backspace ||
-        key == LogicalKeyboardKey.gameButtonB) {
+        key == LogicalKeyboardKey.gameButtonB ||
+        key == LogicalKeyboardKey.mediaStop) {
       _handlePlayerBack();
+      return KeyEventResult.handled;
+    }
+
+    // When playback failed, let TV D-pad and OK navigate Retry / VLC buttons.
+    if (_error != null) {
+      return KeyEventResult.ignored;
+    }
+
+    if (key == LogicalKeyboardKey.mediaRewind ||
+        key == LogicalKeyboardKey.mediaSkipBackward) {
+      _seekRelativeSeconds(-10);
+      _showRemotePlayerControls();
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.mediaFastForward ||
+        key == LogicalKeyboardKey.mediaSkipForward) {
+      _seekRelativeSeconds(10);
+      _showRemotePlayerControls();
       return KeyEventResult.handled;
     }
 
     if (key == LogicalKeyboardKey.arrowUp ||
         key == LogicalKeyboardKey.arrowDown) {
+      final wasVisible = _remoteControlsVisible;
       _showRemotePlayerControls();
-      return KeyEventResult.handled;
+      // First press wakes controls; subsequent Up/Down traverses HUD buttons.
+      return wasVisible ? KeyEventResult.ignored : KeyEventResult.handled;
     }
 
     if (key == LogicalKeyboardKey.arrowLeft ||
@@ -1844,29 +1886,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         _showRemotePlayerControls();
         return KeyEventResult.handled;
       }
-      if (_usingVlc) {
-        if (!_isLive) {
-          unawaited(_seekVlc(key == LogicalKeyboardKey.arrowLeft ? -10 : 10));
-        }
+      if (!node.hasPrimaryFocus) {
         _showRemotePlayerControls();
-        return KeyEventResult.handled;
+        return KeyEventResult.ignored;
       }
-      final controller = _media3;
-      final value = controller?.videoPlayerController?.value;
-      if (controller != null &&
-          value != null &&
-          value.initialized &&
-          !_isLive) {
-        final delta = key == LogicalKeyboardKey.arrowLeft ? -10 : 10;
-        final target = value.position + Duration(seconds: delta);
-        final duration = value.duration;
-        if (duration != null) {
-          final clamped = target < Duration.zero
-              ? Duration.zero
-              : (target > duration ? duration : target);
-          unawaited(controller.seekTo(clamped));
-        }
-      }
+      _seekRelativeSeconds(key == LogicalKeyboardKey.arrowLeft ? -10 : 10);
       _showRemotePlayerControls();
       return KeyEventResult.handled;
     }
@@ -1923,11 +1947,16 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     if (key == LogicalKeyboardKey.select ||
         key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.space ||
         key == LogicalKeyboardKey.gameButtonA) {
       if (!_remoteControlsVisible) {
         _showRemotePlayerControls();
         return KeyEventResult.handled;
+      }
+      if (!node.hasPrimaryFocus) {
+        _showRemotePlayerControls();
+        return KeyEventResult.ignored;
       }
       if (_usingVlc) {
         unawaited(_toggleVlcPlayback());

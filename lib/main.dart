@@ -1015,6 +1015,8 @@ class _CachedAddonManifest {
 }
 
 class CatalogEngine {
+  bool strictPublicDomainOnly = false;
+  
   CatalogEngine({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 
   final http.Client _client = http.Client();
@@ -1264,7 +1266,9 @@ class CatalogEngine {
     String id,
     List<ManagedAddon> addons, {
     void Function(List<StreamLink> streams)? onUpdate,
+    bool? strictPublicDomainOnly,
   }) async {
+    final enforceStrict = strictPublicDomainOnly ?? this.strictPublicDomainOnly;
     // Route by Stremio manifest capabilities instead of addon display names.
     // Each addon resolves as soon as its parallel manifest request completes.
     final accumulated = <String, StreamLink>{};
@@ -1353,7 +1357,7 @@ class CatalogEngine {
               // technical route. Do not expose or play it without explicit
               // addon-declared Public Domain/CC0 evidence.
               final rights = declaredPublicDomainRights(item);
-              if (rights == null) return null;
+              if (enforceStrict && rights == null) return null;
               final title =
                   (item['title'] ??
                           item['description'] ??
@@ -1425,7 +1429,7 @@ class CatalogEngine {
                 seeders: seeders,
                 fileIdx: fileIdx,
                 trackers: trackerUrls,
-                rightsLabel: rights,
+                rightsLabel: rights ?? '',
               );
             })
             .whereType<StreamLink>()
@@ -2521,6 +2525,8 @@ class MovieBoxApp extends StatelessWidget {
       shortcuts: const <ShortcutActivator, Intent>{
         SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
       },
       child: MaterialApp(
         title: 'MovieBox Nexus',
@@ -2547,6 +2553,8 @@ class RootShell extends StatefulWidget {
 }
 
 class _RootShellState extends State<RootShell> {
+  static const String _strictPublicDomainKey = 'strict_public_domain_only';
+  
   final engine = CatalogEngine();
   final addonManager = AddonManager();
   List<ManagedAddon> managedAddons = [];
@@ -2554,6 +2562,7 @@ class _RootShellState extends State<RootShell> {
 
   final watchlist = <String>{};
   final watchedEpisodes = <String>{};
+  bool strictPublicDomainOnly = false;
   final resumeMs = <String, int>{};
   final resumeTitles = <String, String>{};
 
@@ -2701,6 +2710,12 @@ class _RootShellState extends State<RootShell> {
       }
 
       liveTvPlaylists.addAll(loadedPlaylists);
+      
+      // Load strict public domain setting
+      final strictOnly = p.getBool(_strictPublicDomainKey) ?? false;
+      strictPublicDomainOnly = strictOnly;
+      engine.strictPublicDomainOnly = strictOnly;
+      
       final cached = p.getStringList('managed_addons') ?? [];
       for (final item in cached) {
         try {
@@ -2725,6 +2740,15 @@ class _RootShellState extends State<RootShell> {
         }
       }
     });
+  }
+
+  Future<void> _setStrictPublicDomainOnly(bool value) async {
+    setState(() {
+      strictPublicDomainOnly = value;
+      engine.strictPublicDomainOnly = value;
+    });
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(_strictPublicDomainKey, value);
   }
 
   Future<void> _save() async {
@@ -3251,6 +3275,7 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
             headers: headers ?? const <String, String>{},
           );
         },
+        strictPublicDomainOnly: strictPublicDomainOnly,
       ),
     );
   }
@@ -3347,74 +3372,85 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
         body: SafeArea(
           child: Column(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: const BoxDecoration(
-                  color: _bg,
-                  border: Border(bottom: BorderSide(color: Colors.white10)),
-                ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      const Text(
-                        'MOVIEBOX ',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
-                          color: _red,
-                          letterSpacing: 1.5,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      _FButton(
-                        label: 'Search',
-                        icon: Icons.search,
-                        onTap: () => showDialog(
-                          context: context,
-                          builder: (_) => SearchModal(
-                            engine: engine,
-                            addons: managedAddons,
-                            onShowDetails: _openDetails,
+              LayoutBuilder(
+                builder: (context, topConstraints) {
+                  final compact = topConstraints.maxWidth < 520;
+                  final gap = compact ? 6.0 : 8.0;
+                  return Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 10 : 12,
+                      vertical: 8,
+                    ),
+                    decoration: const BoxDecoration(
+                      color: _bg,
+                      border: Border(bottom: BorderSide(color: Colors.white10)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'MOVIEBOX ',
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: compact ? 16 : 20,
+                              fontWeight: FontWeight.w900,
+                              color: _red,
+                              letterSpacing: compact ? 0.8 : 1.5,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      _FButton(
-                        label: 'Sync',
-                        icon: Icons.refresh,
-                        onTap: _sync,
-                      ),
-                      const SizedBox(width: 8),
-                      _FButton(
-                        label: 'QR',
-                        icon: Icons.qr_code_2,
-                        onTap: () => showDialog(
-                          context: context,
-                          builder: (_) => AlertDialog(
-                            backgroundColor: _panel,
-                            title: const Text('Scan Remote'),
-                            content: remoteUrl.isNotEmpty
-                                ? QrImageView(
-                                    data: remoteUrl,
-                                    size: 200,
-                                    backgroundColor: Colors.white,
-                                  )
-                                : const Text('Starting...'),
+                        SizedBox(width: compact ? 8 : 12),
+                        _FButton(
+                          label: 'Search',
+                          icon: Icons.search,
+                          compact: compact,
+                          onTap: () => showDialog(
+                            context: context,
+                            builder: (_) => SearchModal(
+                              engine: engine,
+                              addons: managedAddons,
+                              onShowDetails: _openDetails,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
+                        SizedBox(width: gap),
+                        _FButton(
+                          label: 'Sync',
+                          icon: Icons.refresh,
+                          compact: compact,
+                          onTap: _sync,
+                        ),
+                        SizedBox(width: gap),
+                        _FButton(
+                          label: 'QR',
+                          icon: Icons.qr_code_2,
+                          compact: compact,
+                          onTap: () => showDialog(
+                            context: context,
+                            builder: (_) => AlertDialog(
+                              backgroundColor: _panel,
+                              title: const Text('Scan Remote'),
+                              content: remoteUrl.isNotEmpty
+                                  ? QrImageView(
+                                      data: remoteUrl,
+                                      size: 200,
+                                      backgroundColor: Colors.white,
+                                    )
+                                  : const Text('Starting...'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    if (constraints.maxWidth >= 360) {
+                    if (constraints.maxWidth >= 600) {
                       return Row(
                         children: [
                           NavigationRail(
@@ -3549,6 +3585,8 @@ document.getElementById('play').addEventListener('submit',async e=>{e.preventDef
           addons: managedAddons,
           onAdd: _addAddon,
           onRemove: _removeAddon,
+          strictPublicDomainOnly: strictPublicDomainOnly,
+          onToggleStrictPublicDomain: _setStrictPublicDomainOnly,
         );
       default:
         return const SizedBox();
@@ -6141,6 +6179,7 @@ class DetailsSheet extends StatefulWidget {
   final Set<String> watchedEpisodes;
   final Future<void> Function(String) onToggleWatchlist;
   final Future<void> Function(String) onMarkWatched;
+  final bool strictPublicDomainOnly;
   final void Function(
     String,
     String,
@@ -6159,6 +6198,7 @@ class DetailsSheet extends StatefulWidget {
     required this.watchedEpisodes,
     required this.onToggleWatchlist,
     required this.onMarkWatched,
+    this.strictPublicDomainOnly = false,
     required this.onPlay,
   });
 
@@ -6454,11 +6494,13 @@ class _DetailsSheetState extends State<DetailsSheet> {
               ),
             )
           else if (_streams.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(16),
+            Padding(
+              padding: const EdgeInsets.all(16),
               child: Text(
-                'No addon stream declared Public Domain or CC0 rights. Metadata remains available; unverified links are hidden.',
-                style: TextStyle(color: _muted, fontSize: 14),
+                widget.strictPublicDomainOnly
+                    ? 'No addon stream declared Public Domain or CC0 rights. Metadata remains available; unverified links are hidden.'
+                    : 'No playable streams found from enabled addons.',
+                style: const TextStyle(color: _muted, fontSize: 14),
               ),
             )
           else
@@ -6844,11 +6886,15 @@ class _AddonPage extends StatelessWidget {
   final List<ManagedAddon> addons;
   final Future<void> Function(String) onAdd;
   final Future<void> Function(ManagedAddon) onRemove;
+  final bool strictPublicDomainOnly;
+  final Future<void> Function(bool)? onToggleStrictPublicDomain;
 
   const _AddonPage({
     required this.addons,
     required this.onAdd,
     required this.onRemove,
+    this.strictPublicDomainOnly = false,
+    this.onToggleStrictPublicDomain,
   });
 
   Future<void> _showAddDialog(BuildContext context) async {
@@ -6924,6 +6970,27 @@ class _AddonPage extends StatelessWidget {
           'Configured addons are retained when temporarily offline. Only compatible Stremio manifest/stream endpoints are supported.',
           style: TextStyle(color: _muted, fontSize: 13),
         ),
+        const SizedBox(height: 12),
+        Card(
+          color: _panel,
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: SwitchListTile(
+            title: const Text(
+              'Strict Public Domain / CC0 Only',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+            subtitle: const Text(
+              'When OFF, all configured addon/Stremio/torrent/HTTP streams can play while keeping rights badges. When ON, only explicit CC0/Public Domain streams are shown.',
+              style: TextStyle(color: _muted, fontSize: 13),
+            ),
+            value: strictPublicDomainOnly,
+            onChanged: onToggleStrictPublicDomain == null
+                ? null
+                : (v) => onToggleStrictPublicDomain!(v),
+            activeColor: _cyan,
+          ),
+        ),
         const SizedBox(height: 10),
         OutlinedButton.icon(
           onPressed: () => launchUrl(
@@ -6981,6 +7048,7 @@ class _FButton extends StatefulWidget {
   final IconData? icon;
   final bool active;
   final bool primary;
+  final bool compact;
   final VoidCallback onTap;
 
   const _FButton({
@@ -6988,6 +7056,7 @@ class _FButton extends StatefulWidget {
     this.icon,
     this.active = false,
     this.primary = false,
+    this.compact = false,
     required this.onTap,
   });
 
@@ -7020,7 +7089,10 @@ class _FButtonState extends State<_FButton> {
       borderRadius: BorderRadius.circular(8),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: EdgeInsets.symmetric(
+          horizontal: widget.compact ? 10 : 16,
+          vertical: widget.compact ? 7 : 10,
+        ),
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(8),
@@ -7033,15 +7105,15 @@ class _FButtonState extends State<_FButton> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (widget.icon != null) ...[
-              Icon(widget.icon, size: 18, color: fg),
-              const SizedBox(width: 8),
+              Icon(widget.icon, size: widget.compact ? 15 : 18, color: fg),
+              SizedBox(width: widget.compact ? 4 : 8),
             ],
             Text(
               widget.label,
               style: TextStyle(
                 color: fg,
                 fontWeight: FontWeight.bold,
-                fontSize: 14,
+                fontSize: widget.compact ? 12 : 14,
               ),
             ),
           ],
