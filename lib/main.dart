@@ -710,17 +710,14 @@ class StreamLink {
       quality += 15;
     }
     final isPunjabi =
-        s.contains('punjabi') ||
-        s.contains('panjabi') ||
-        s.contains('ਪੰਜਾਬੀ');
+        s.contains('punjabi') || s.contains('panjabi') || s.contains('ਪੰਜਾਬੀ');
     final isHindi =
         s.contains('hindi') ||
         s.contains('हिंदी') ||
         s.contains('dual') ||
         RegExp(r'(^|[^a-z])hin([^a-z]|$)').hasMatch(s);
     final isEnglish =
-        s.contains('english') ||
-        RegExp(r'(^|[^a-z])eng([^a-z]|$)').hasMatch(s);
+        s.contains('english') || RegExp(r'(^|[^a-z])eng([^a-z]|$)').hasMatch(s);
     final live = isDirect || seeders == null || (seeders ?? 0) > 0;
     if (isPunjabi) {
       quality += live ? 30000 : 30;
