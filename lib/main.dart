@@ -709,9 +709,18 @@ class StreamLink {
     } else if (s.contains('720')) {
       quality += 15;
     }
-    final isPunjabi = s.contains('punjabi') || s.contains('panjabi') || s.contains('ਪੰਜਾਬੀ');
-    final isHindi = s.contains('hindi') || s.contains('हिंदी') || s.contains('dual') || RegExp(r'(^|[^a-z])hin([^a-z]|$)').hasMatch(s);
-    final isEnglish = s.contains('english') || RegExp(r'(^|[^a-z])eng([^a-z]|$)').hasMatch(s);
+    final isPunjabi =
+        s.contains('punjabi') ||
+        s.contains('panjabi') ||
+        s.contains('ਪੰਜਾਬੀ');
+    final isHindi =
+        s.contains('hindi') ||
+        s.contains('हिंदी') ||
+        s.contains('dual') ||
+        RegExp(r'(^|[^a-z])hin([^a-z]|$)').hasMatch(s);
+    final isEnglish =
+        s.contains('english') ||
+        RegExp(r'(^|[^a-z])eng([^a-z]|$)').hasMatch(s);
     final live = isDirect || seeders == null || (seeders ?? 0) > 0;
     if (isPunjabi) {
       quality += live ? 30000 : 30;
@@ -3665,10 +3674,10 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void didUpdateWidget(covariant HomeScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((oldWidget.addons.length != widget.addons.length ||
-            oldWidget.addons.join('|') != widget.addons.join('|')) &&
-        !widget.onlyTheaters &&
-        !widget.onlyAnime) {
+    final changed =
+        oldWidget.addons.length != widget.addons.length ||
+        oldWidget.addons.join('|') != widget.addons.join('|');
+    if (changed && !widget.onlyTheaters && !widget.onlyAnime) {
       unawaited(_loadIndianCatalogRows());
     }
   }
@@ -4742,17 +4751,24 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Future<void> _openOfficialChannelPage(Map<String, String> channel) async {
     final raw = (channel['officialUrl'] ?? '').trim();
     final uri = Uri.tryParse(raw);
-    final ok = uri != null && uri.scheme.toLowerCase() == 'https' && uri.hasAuthority && uri.host.isNotEmpty;
+    final ok =
+        uri != null &&
+        uri.scheme.toLowerCase() == 'https' &&
+        uri.hasAuthority &&
+        uri.host.isNotEmpty;
     if (!mounted) return;
+    final msg = ok
+        ? 'This channel only streams on the provider website or app.'
+        : 'Paid channel entitlement not verified. Use provider app.';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(ok
-            ? 'This channel only streams on the provider website/app.'
-            : 'MovieBox cannot verify this paid channel entitlement. Use your provider official app or website.'),
+        content: Text(msg),
         action: ok
             ? SnackBarAction(
                 label: 'Open site',
-                onPressed: () => unawaited(launchUrl(uri, mode: LaunchMode.externalApplication)),
+                onPressed: () => unawaited(
+                  launchUrl(uri, mode: LaunchMode.externalApplication),
+                ),
               )
             : null,
         duration: const Duration(seconds: 6),
@@ -5189,11 +5205,14 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         ? _channels.where((c) {
             final st = c['accessState'] ?? '';
             final u = (c['url'] ?? '').trim();
-            if (st == 'app_link' || st == 'region_limited' || st == 'paid_subscription_pending') return false;
-            if (!(u.startsWith('http://') || u.startsWith('https://'))) return false;
-            return !_health.isQuarantined(u);
+            final blocked =
+                st == 'app_link' ||
+                st == 'region_limited' ||
+                st == 'paid_subscription_pending';
+            final isHttp = u.startsWith('http://') || u.startsWith('https://');
+            return !blocked && isHttp && !_health.isQuarantined(u);
           }).toList()
-        : List>.from(_channels);
+        : _channels.toList();
     final countryOptions = <String, String>{};
     final categoryOptions = <String, String>{};
     for (final c in _channels) {
@@ -5234,8 +5253,16 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             child: Wrap(
               spacing: 8,
               children: [
-                ChoiceChip(label: const Text('Playable only'), selected: _playableOnly, onSelected: (_) => setState(() => _playableOnly = true)),
-                ChoiceChip(label: const Text('All feeds'), selected: !_playableOnly, onSelected: (_) => setState(() => _playableOnly = false)),
+                ChoiceChip(
+                  label: const Text('Playable only'),
+                  selected: _playableOnly,
+                  onSelected: (_) => setState(() => _playableOnly = true),
+                ),
+                ChoiceChip(
+                  label: const Text('All feeds'),
+                  selected: !_playableOnly,
+                  onSelected: (_) => setState(() => _playableOnly = false),
+                ),
               ],
             ),
           ),
@@ -6059,7 +6086,10 @@ class _HubScreenState extends State<HubScreen> {
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              children: [_buildIndianCinemaSetupCard(), _buildIndiaRestrictionPanel()],
+              children: [
+                _buildIndianCinemaSetupCard(),
+                _buildIndiaRestrictionPanel(),
+              ],
             ),
           ),
         ),

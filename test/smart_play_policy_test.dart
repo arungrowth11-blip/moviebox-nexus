@@ -131,10 +131,26 @@ void main() {
   });
 
   test('stream score prioritizes Punjabi, then Hindi/Dual, then English', () {
-    final p = StreamLink(infoHash: '0000000000000000000000000000000000000101', title: 'Movie 1080p Punjabi', seeders: 10);
-    final h = StreamLink(infoHash: '0000000000000000000000000000000000000102', title: 'Movie 1080p Hindi Dual Audio', seeders: 15);
-    final e = StreamLink(infoHash: '0000000000000000000000000000000000000103', title: 'Movie 1080p English', seeders: 80);
-    final d = StreamLink(infoHash: '0000000000000000000000000000000000000104', title: 'Movie 1080p Hindi', seeders: 0);
+    final p = StreamLink(
+      infoHash: '0000000000000000000000000000000000000101',
+      title: 'Movie 1080p Punjabi',
+      seeders: 10,
+    );
+    final h = StreamLink(
+      infoHash: '0000000000000000000000000000000000000102',
+      title: 'Movie 1080p Hindi Dual Audio',
+      seeders: 15,
+    );
+    final e = StreamLink(
+      infoHash: '0000000000000000000000000000000000000103',
+      title: 'Movie 1080p English',
+      seeders: 80,
+    );
+    final d = StreamLink(
+      infoHash: '0000000000000000000000000000000000000104',
+      title: 'Movie 1080p Hindi',
+      seeders: 0,
+    );
     expect(p.score, greaterThan(h.score));
     expect(h.score, greaterThan(e.score));
     expect(e.score, greaterThan(d.score));

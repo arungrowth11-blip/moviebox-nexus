@@ -1431,12 +1431,25 @@ class _PlayerScreenState extends State<PlayerScreen>
 
       bool isPunjabi(String l) {
         final v = l.toLowerCase();
-        return v.contains('punjabi') || v.contains('panjabi') || v.contains('ਪੰਜਾਬੀ') || RegExp(r'(^|[^a-z])(pa|pan)([^a-z]|$)', caseSensitive: false).hasMatch(v);
+        return v.contains('punjabi') ||
+            v.contains('panjabi') ||
+            v.contains('ਪੰਜਾਬੀ') ||
+            RegExp(
+              r'(^|[^a-z])(pa|pan)([^a-z]|$)',
+              caseSensitive: false,
+            ).hasMatch(v);
       }
+
       final punjabi = entries.where((e) => isPunjabi(e.value)).toList();
       final hindi = entries.where((entry) => isHindi(entry.value)).toList();
       final english = entries.where((entry) => isEnglish(entry.value)).toList();
-      final preferred = punjabi.isNotEmpty ? punjabi.first : hindi.isNotEmpty ? hindi.first : english.isNotEmpty ? english.first : null;
+      final preferred = punjabi.isNotEmpty
+          ? punjabi.first
+          : hindi.isNotEmpty
+          ? hindi.first
+          : english.isNotEmpty
+          ? english.first
+          : null;
       if (preferred != null) await controller.setAudioTrack(preferred.key);
     } catch (error) {
       safeMovieBoxDebugPrint(
@@ -1536,12 +1549,24 @@ class _PlayerScreenState extends State<PlayerScreen>
         bool isPunjabi(BetterPlayerAsmsAudioTrack t) {
           final lg = (t.language ?? '').toLowerCase();
           final lb = (t.label ?? '').toLowerCase();
-          return lg == 'pa' || lg == 'pan' || lg.startsWith('pa-') || lb.contains('punjabi') || lb.contains('panjabi') || lb.contains('ਪੰਜਾਬੀ');
+          return lg == 'pa' ||
+              lg == 'pan' ||
+              lg.startsWith('pa-') ||
+              lb.contains('punjabi') ||
+              lb.contains('panjabi') ||
+              lb.contains('ਪੰਜਾਬੀ');
         }
+
         final punjabi = tracks.where(isPunjabi).toList();
         final hindi = tracks.where(isHindi).toList();
         final english = tracks.where(isEnglish).toList();
-        final preferred = punjabi.isNotEmpty ? punjabi.first : hindi.isNotEmpty ? hindi.first : english.isNotEmpty ? english.first : null;
+        final preferred = punjabi.isNotEmpty
+            ? punjabi.first
+            : hindi.isNotEmpty
+            ? hindi.first
+            : english.isNotEmpty
+            ? english.first
+            : null;
 
         if (preferred != null) {
           try {
