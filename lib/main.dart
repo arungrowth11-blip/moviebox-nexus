@@ -1016,7 +1016,7 @@ class _CachedAddonManifest {
 
 class CatalogEngine {
   bool strictPublicDomainOnly = false;
-  
+
   CatalogEngine({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 
   final http.Client _client = http.Client();
@@ -2554,7 +2554,7 @@ class RootShell extends StatefulWidget {
 
 class _RootShellState extends State<RootShell> {
   static const String _strictPublicDomainKey = 'strict_public_domain_only';
-  
+
   final engine = CatalogEngine();
   final addonManager = AddonManager();
   List<ManagedAddon> managedAddons = [];
@@ -2710,12 +2710,12 @@ class _RootShellState extends State<RootShell> {
       }
 
       liveTvPlaylists.addAll(loadedPlaylists);
-      
+
       // Load strict public domain setting
       final strictOnly = p.getBool(_strictPublicDomainKey) ?? false;
       strictPublicDomainOnly = strictOnly;
       engine.strictPublicDomainOnly = strictOnly;
-      
+
       final cached = p.getStringList('managed_addons') ?? [];
       for (final item in cached) {
         try {
@@ -6974,11 +6974,16 @@ class _AddonPage extends StatelessWidget {
         Card(
           color: _panel,
           elevation: 0,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
           child: SwitchListTile(
             title: const Text(
               'Strict Public Domain / CC0 Only',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
             ),
             subtitle: const Text(
               'When OFF, all configured addon/Stremio/torrent/HTTP streams can play while keeping rights badges. When ON, only explicit CC0/Public Domain streams are shown.',
