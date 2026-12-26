@@ -709,7 +709,17 @@ class StreamLink {
     } else if (s.contains('720')) {
       quality += 15;
     }
-    if (s.contains('hindi') || s.contains('dual')) quality += 20;
+    final isPunjabi = s.contains('punjabi') || s.contains('panjabi') || s.contains('ਪੰਜਾਬੀ');
+    final isHindi = s.contains('hindi') || s.contains('हिंदी') || s.contains('dual') || RegExp(r'(^|[^a-z])hin([^a-z]|$)').hasMatch(s);
+    final isEnglish = s.contains('english') || RegExp(r'(^|[^a-z])eng([^a-z]|$)').hasMatch(s);
+    final live = isDirect || seeders == null || (seeders ?? 0) > 0;
+    if (isPunjabi) {
+      quality += live ? 30000 : 30;
+    } else if (isHindi) {
+      quality += live ? 25000 : 20;
+    } else if (isEnglish) {
+      quality += live ? 5000 : 5;
+    }
 
     if (isDirect) {
       // Direct adaptive HTTP is always ahead of a P2P magnet. HLS and DASH
@@ -3653,6 +3663,17 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((oldWidget.addons.length != widget.addons.length ||
+            oldWidget.addons.join('|') != widget.addons.join('|')) &&
+        !widget.onlyTheaters &&
+        !widget.onlyAnime) {
+      unawaited(_loadIndianCatalogRows());
+    }
+  }
+
+  @override
   void dispose() {
     heroDebounce?.cancel();
     super.dispose();
@@ -3865,9 +3886,14 @@ class _HomeScreenState extends State<HomeScreen> {
         indianCatalogRowTitles.clear();
       });
     }
-    final catalogLists = await Future.wait(
+    var catalogLists = await Future.wait(
       widget.addons.map(widget.engine.fetchAddonCatalogs),
     );
+    if (catalogLists.every((l) => l.isEmpty) && widget.addons.isNotEmpty) {
+      catalogLists = await Future.wait(
+        widget.addons.map(widget.engine.fetchAddonCatalogs),
+      );
+    }
     final unique = <String, AddonCatalog>{};
     for (final catalogs in catalogLists) {
       for (final catalog in catalogs) {
@@ -4711,23 +4737,25 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     return 'Not checked · tap to test';
   }
 
+  bool _playableOnly = true;
+
   Future<void> _openOfficialChannelPage(Map<String, String> channel) async {
     final raw = (channel['officialUrl'] ?? '').trim();
     final uri = Uri.tryParse(raw);
-    if (uri != null &&
-        uri.scheme.toLowerCase() == 'https' &&
-        uri.hasAuthority &&
-        uri.host.isNotEmpty) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-      return;
-    }
+    final ok = uri != null && uri.scheme.toLowerCase() == 'https' && uri.hasAuthority && uri.host.isNotEmpty;
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'MovieBox cannot verify this paid channel entitlement. Use your provider’s official app or website.',
-        ),
-        duration: Duration(seconds: 6),
+      SnackBar(
+        content: Text(ok
+            ? 'This channel only streams on the provider website/app.'
+            : 'MovieBox cannot verify this paid channel entitlement. Use your provider official app or website.'),
+        action: ok
+            ? SnackBarAction(
+                label: 'Open site',
+                onPressed: () => unawaited(launchUrl(uri, mode: LaunchMode.externalApplication)),
+              )
+            : null,
+        duration: const Duration(seconds: 6),
       ),
     );
   }
@@ -5157,7 +5185,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Widget build(BuildContext context) {
     // Keep all discovered entries visible; failed feeds show their status and
     // can be manually rechecked instead of disappearing from the catalogue.
-    final candidateFeeds = List<Map<String, String>>.from(_channels);
+    final candidateFeeds = _playableOnly
+        ? _channels.where((c) {
+            final st = c['accessState'] ?? '';
+            final u = (c['url'] ?? '').trim();
+            if (st == 'app_link' || st == 'region_limited' || st == 'paid_subscription_pending') return false;
+            if (!(u.startsWith('http://') || u.startsWith('https://'))) return false;
+            return !_health.isQuarantined(u);
+          }).toList()
+        : List>.from(_channels);
     final countryOptions = <String, String>{};
     final categoryOptions = <String, String>{};
     for (final c in _channels) {
@@ -5191,6 +5227,19 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     );
     return Column(
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(label: const Text('Playable only'), selected: _playableOnly, onSelected: (_) => setState(() => _playableOnly = true)),
+                ChoiceChip(label: const Text('All feeds'), selected: !_playableOnly, onSelected: (_) => setState(() => _playableOnly = false)),
+              ],
+            ),
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Row(
@@ -5944,8 +5993,6 @@ class _HubScreenState extends State<HubScreen> {
     if (_catalogs.isEmpty) return _emptyCatalogState();
     return Column(
       children: [
-        _buildIndianCinemaSetupCard(),
-        _buildIndiaRestrictionPanel(),
         Expanded(
           child: GridView.builder(
             padding: const EdgeInsets.all(20),
@@ -6005,6 +6052,15 @@ class _HubScreenState extends State<HubScreen> {
                 ),
               );
             },
+          ),
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 210),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [_buildIndianCinemaSetupCard(), _buildIndiaRestrictionPanel()],
+            ),
           ),
         ),
       ],

@@ -109,7 +109,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   static const MethodChannel _display = MethodChannel('moviebox_nexus/display');
   bool _usingVlc = false;
   bool _loading = true;
-  bool _controlsVisible = true;
+  bool _controlsVisible = false;
   bool _disposed = false;
   bool _nextCalled = false;
   bool _vlcInitStarted = false;
@@ -801,7 +801,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
 
     final controls = BetterPlayerControlsConfiguration(
-      controlBarColor: const Color(0xD90B1220),
+      showControlsOnInitialize: false,
+      controlBarColor: const Color(0x99000000),
       textColor: const Color(0xFFF3FAFF),
       iconsColor: const Color(0xFFB9F5FF),
       progressBarPlayedColor: _movieBoxRed,
@@ -809,7 +810,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       progressBarBufferedColor: Colors.white54,
       progressBarBackgroundColor: Colors.white24,
       loadingColor: _movieBoxCyan,
-      controlsHideTime: const Duration(seconds: 5),
+      controlsHideTime: const Duration(seconds: 3),
       enableFullscreen: true,
       enableMute: true,
       enableProgressText: true,
@@ -1428,13 +1429,14 @@ class _PlayerScreenState extends State<PlayerScreen>
             ).hasMatch(value);
       }
 
+      bool isPunjabi(String l) {
+        final v = l.toLowerCase();
+        return v.contains('punjabi') || v.contains('panjabi') || v.contains('ਪੰਜਾਬੀ') || RegExp(r'(^|[^a-z])(pa|pan)([^a-z]|$)', caseSensitive: false).hasMatch(v);
+      }
+      final punjabi = entries.where((e) => isPunjabi(e.value)).toList();
       final hindi = entries.where((entry) => isHindi(entry.value)).toList();
       final english = entries.where((entry) => isEnglish(entry.value)).toList();
-      final preferred = hindi.isNotEmpty
-          ? hindi.first
-          : english.isNotEmpty
-          ? english.first
-          : null;
+      final preferred = punjabi.isNotEmpty ? punjabi.first : hindi.isNotEmpty ? hindi.first : english.isNotEmpty ? english.first : null;
       if (preferred != null) await controller.setAudioTrack(preferred.key);
     } catch (error) {
       safeMovieBoxDebugPrint(
@@ -1531,13 +1533,15 @@ class _PlayerScreenState extends State<PlayerScreen>
               label.contains('english');
         }
 
+        bool isPunjabi(BetterPlayerAsmsAudioTrack t) {
+          final lg = (t.language ?? '').toLowerCase();
+          final lb = (t.label ?? '').toLowerCase();
+          return lg == 'pa' || lg == 'pan' || lg.startsWith('pa-') || lb.contains('punjabi') || lb.contains('panjabi') || lb.contains('ਪੰਜਾਬੀ');
+        }
+        final punjabi = tracks.where(isPunjabi).toList();
         final hindi = tracks.where(isHindi).toList();
         final english = tracks.where(isEnglish).toList();
-        final preferred = hindi.isNotEmpty
-            ? hindi.first
-            : english.isNotEmpty
-            ? english.first
-            : null;
+        final preferred = punjabi.isNotEmpty ? punjabi.first : hindi.isNotEmpty ? hindi.first : english.isNotEmpty ? english.first : null;
 
         if (preferred != null) {
           try {
