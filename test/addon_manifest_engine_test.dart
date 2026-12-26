@@ -248,10 +248,15 @@ void main() {
         baseUrl: 'http://127.0.0.1:${server.port}',
       );
       try {
-        final streams = await engine.resolveStreams('movie', id, [addon]);
-        expect(streams, hasLength(1));
-        expect(streams.single.title, 'Declared open media');
-        expect(streams.single.rightsLabel, 'CC0 1.0');
+        final strictStreams = await engine.resolveStreams('movie', id, [
+          addon,
+        ], strictPublicDomainOnly: true);
+        expect(strictStreams, hasLength(1));
+        expect(strictStreams.single.title, 'Declared open media');
+        expect(strictStreams.single.rightsLabel, 'CC0 1.0');
+
+        final allStreams = await engine.resolveStreams('movie', id, [addon]);
+        expect(allStreams, hasLength(3));
       } finally {
         engine.close();
         await server.close(force: true);
